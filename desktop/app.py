@@ -9,6 +9,7 @@ from editor import preview, edit_one
 from study_tools import read_notes, generate_from_notes, load_blueprint
 from revision import revision_items, overview, export_report
 from ai_dialog import generate_dialog, grading_dialog
+from exam_requirements import parse_notice
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = Path.home() / ".quizflow"
@@ -94,7 +95,8 @@ class App:
         self.btn(extra,"按组卷配置考试",self.blueprint).pack(side="left")
         revision = ttk.Frame(self.page)
         revision.pack(fill="x",pady=(0,8))
-        self.btn(revision,"今日推荐复习",self.revision,True).pack(side="left")
+        self.btn(revision,"今日推荐复习",self.revision,True).pack(side="left",padx=(0,8))
+        self.btn(revision,"识别考试要求",self.notice_exam).pack(side="left")
         summary = ttk.Label(self.page,text="",foreground=MUTED,wraplength=750)
         summary.pack(anchor="w")
         def update_summary():
@@ -213,6 +215,71 @@ class App:
         self.btn(bottom,"返回",self.home).pack(side="left")
         self.btn(bottom,"新增题目",add,True).pack(side="right")
         self.btn(bottom,"修改选中题",edit).pack(side="right",padx=6)
+
+    def notice_exam(self):
+        if not self.need_bank():
+            return
+        path=filedialog.askopenfilename(parent=self.root,title="选择考试要求（可取消后手动粘贴）",
+            filetypes=[("考试要求","*.txt *.docx *.pdf")])
+        try:
+            text=read_notes(path) if path else ""
+        except Exception as e:
+            messagebox.showwarning("无法读取",str(e))
+            return
+        win=tk.Toplevel(self.root)
+        win.title("识别考试要求")
+        win.geometry("760x690")
+        win.transient(self.root)
+        frame=ttk.Frame(win,padding=16)
+        frame.pack(fill="both",expand=True)
+        ttk.Label(frame,text="原文（可粘贴或修改）").pack(anchor="w")
+        source=tk.Text(frame,height=8,wrap="word")
+        source.pack(fill="both",expand=True)
+        source.insert("1.0",text)
+        ttk.Label(frame,text="识别结果：请核对题量、题型和知识点比例，可直接修改配置。").pack(anchor="w",pady=(8,0))
+        output=tk.Text(frame,height=9,wrap="word")
+        output.pack(fill="both",expand=True)
+        status=ttk.Label(frame,text="",wraplength=710,foreground=MUTED)
+        status.pack(anchor="w")
+        minutes=tk.StringVar(value="30")
+        bar=ttk.Frame(frame)
+        bar.pack(fill="x",pady=8)
+        ttk.Label(bar,text="时长（分钟，0不限时）").pack(side="left")
+        ttk.Entry(bar,textvariable=minutes,width=7).pack(side="left",padx=6)
+        result=[]
+        def parse():
+            try:
+                topics=[r["topic"] for r in self.store.questions(self.bank)]
+                plan,m,warnings=parse_notice(source.get("1.0","end-1c"),topics)
+                output.delete("1.0","end")
+                output.insert("1.0",json.dumps(plan,ensure_ascii=False,indent=2))
+                if m is not None:
+                    minutes.set(str(m))
+                status.configure(text="；".join(warnings) or "识别完成，请与原文逐项核对。")
+            except ValueError as e:
+                messagebox.showwarning("识别失败",str(e),parent=win)
+        def confirm():
+            try:
+                plan=json.loads(output.get("1.0","end-1c"))
+                m=int(minutes.get())
+                if not 0<=m<=600:
+                    raise ValueError("时长必须在0至600分钟之间")
+                if not messagebox.askyesno("确认组卷","确认已核对所有题型、数量与比例？当前等权计分。",parent=win):
+                    return
+                sid=self.store.start(self.bank,MODES[2],blueprint=plan,minutes=m or None)
+                result.append(sid)
+                win.destroy()
+            except (ValueError,TypeError) as e:
+                messagebox.showwarning("不能组卷",str(e),parent=win)
+        self.btn(bar,"识别原文",parse).pack(side="left",padx=6)
+        self.btn(bar,"确认并开始考试",confirm,True).pack(side="right")
+        if text.strip():
+            parse()
+        win.grab_set()
+        self.root.wait_window(win)
+        if result:
+            self.sid=result[0]
+            self.show_question()
 
     def blueprint(self):
         if not self.need_bank():
