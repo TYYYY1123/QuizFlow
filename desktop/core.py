@@ -175,6 +175,10 @@ class Store:
         CREATE TABLE IF NOT EXISTS attempts(id INTEGER PRIMARY KEY, session INTEGER NOT NULL REFERENCES sessions(id),
           question INTEGER NOT NULL REFERENCES questions(id), response TEXT NOT NULL, correct INTEGER NOT NULL,
           UNIQUE(session,question));
+        CREATE TABLE IF NOT EXISTS ai_feedback(
+          session INTEGER NOT NULL REFERENCES sessions(id), question INTEGER NOT NULL REFERENCES questions(id),
+          model TEXT NOT NULL, response TEXT NOT NULL, result TEXT NOT NULL,
+          created TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(session,question));
         """)
         columns = {r["name"] for r in self.db.execute("PRAGMA table_info(sessions)")}
         with self.db:
@@ -318,6 +322,52 @@ class Store:
                                 (sid,qid,response,int(correct)))
             self.db.execute("UPDATE sessions SET done=1,finished=CURRENT_TIMESTAMP WHERE id=?",(sid,))
         return score,len(qids)
+    def save_ai_feedback(self,sid,qid,model,result):
+        session=self.session(sid)
+        if session is None or session["done"] or qid not in json.loads(session["qids"]):
+            raise ValueError("批改记录不属于当前未完成练习")
+        responses=json.loads(session["responses"])
+        response=responses.get(str(qid),"")
+        q=self.get_question(qid)
+        if q["kind"] not in TYPES[3:] or not response.strip():
+            raise ValueError("只保存已作答的主观题批改")
+        if not isinstance(result,dict) or type(result.get("score")) is not int or not 0<=result["score"]<=100:
+            raise ValueError("AI 建议分无效")
+        for k in ("matched","missing"):
+            if not isinstance(result.get(k),list) or any(not isinstance(x,str) for x in result[k]):
+                raise ValueError("AI 要点格式无效")
+        if not isinstance(result.get("feedback"),str):
+            raise ValueError("AI 建议格式无效")
+        with self.db:
+            self.db.execute("""INSERT OR REPLACE INTO ai_feedback(session,question,model,response,result)
+                              VALUES(?,?,?,?,?)""",(sid,qid,model,response,json.dumps(result,ensure_ascii=False)))
+    def ai_feedback(self,sid,qid):
+        row=self.db.execute("SELECT * FROM ai_feedback WHERE session=? AND question=?",(sid,qid)).fetchone()
+        if not row:
+            return None
+        session=self.session(sid)
+        if row["response"]!=json.loads(session["responses"]).get(str(qid)):
+            return None
+        return {"model":row["model"],"result":json.loads(row["result"]),"created":row["created"]}
+    def backup(self,path):
+        import os
+        import tempfile
+        from pathlib import Path
+        destination=Path(path).resolve()
+        original=Path(self.db.execute("PRAGMA database_list").fetchone()["file"]).resolve()
+        if destination==original:
+            raise ValueError("备份文件不能覆盖正在使用的数据库")
+        if destination.exists():
+            raise ValueError("备份文件已存在，请使用新文件名")
+        fd,tmp=tempfile.mkstemp(prefix=".quizflow-backup-",dir=destination.parent)
+        os.close(fd)
+        try:
+            with sqlite3.connect(tmp) as target:
+                self.db.backup(target)
+            # Atomic no-overwrite placement on the same filesystem.
+            os.link(tmp,destination)
+        finally:
+            os.unlink(tmp)
     def history(self, bank):
         return self.db.execute("""SELECT s.id,s.mode,s.finished,COUNT(a.id) total,SUM(a.correct) score
           FROM sessions s JOIN attempts a ON a.session=s.id WHERE s.bank=? AND s.done=1 GROUP BY s.id ORDER BY s.id DESC""",(bank,)).fetchall()
