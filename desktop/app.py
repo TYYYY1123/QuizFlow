@@ -8,6 +8,7 @@ from core import Store, TYPES, MODES, import_file, is_correct
 from editor import preview, edit_one
 from study_tools import read_notes, generate_from_notes, load_blueprint
 from revision import revision_items, overview, export_report
+from ai_dialog import generate_dialog, grading_dialog
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = Path.home() / ".quizflow"
@@ -35,6 +36,7 @@ class App:
         self.sid = None
         self.exam_timer = None
         self.exam_save = None
+        self.ai_model = ""
         self.page = ttk.Frame(root, padding=24)
         self.page.pack(fill="both", expand=True)
         root.protocol("WM_DELETE_WINDOW", self.close)
@@ -65,7 +67,8 @@ class App:
         top.pack(fill="x", pady=(0,10))
         self.btn(top,"导入文件",self.choose_import,True).pack(side="left",padx=(0,8))
         self.btn(top,"加载原项目示例",self.sample).pack(side="left",padx=(0,8))
-        self.btn(top,"笔记转练习",self.notes).pack(side="left")
+        self.btn(top,"笔记转练习",self.notes).pack(side="left",padx=(0,8))
+        self.btn(top,"AI 智能出题",self.ai_generate,True).pack(side="left")
         ttk.Label(self.page,text="我的题库",font=("Microsoft YaHei UI",14,"bold")).pack(anchor="w",pady=(8,4))
         banks = self.store.banks()
         self.rows = {str(b["id"]):b for b in banks}
@@ -146,6 +149,20 @@ class App:
             self.save_import(qs,skipped,Path(path).stem+" · 笔记练习")
         except Exception as e:
             messagebox.showerror("转换失败",str(e))
+
+    def ai_generate(self):
+        path=filedialog.askopenfilename(parent=self.root,title="选择 AI 出题资料",
+            filetypes=[("复习资料","*.txt *.docx *.pdf")])
+        if not path:
+            return
+        try:
+            source=read_notes(path)
+            result=generate_dialog(self.root,source,self.ai_model)
+            if result is not None:
+                self.ai_model,(qs,warnings)=result
+                self.save_import(qs,warnings,Path(path).stem+" · AI题库")
+        except Exception as e:
+            messagebox.showwarning("无法出题",str(e))
 
     def save_import(self,qs,warnings,name):
         if not qs:
@@ -422,9 +439,17 @@ class App:
         s = self.store.session(sid)
         responses = json.loads(s["responses"])
         subjective = {}
+        subjective_ids=[qid for qid in json.loads(s["qids"])
+                        if self.store.get_question(qid)["kind"] in TYPES[3:] and responses.get(str(qid),"").strip()]
+        use_ai=bool(subjective_ids) and messagebox.askyesno("主观题批改方式",
+            "是否使用本地 AI 提供批改建议？\n仅向本机 Ollama 发送题目、参考答案和作答。请确保使用本地模型并关闭云功能。\n选否则按原方式自评。")
         for qid in json.loads(s["qids"]):
             q = self.store.get_question(qid)
             if q["kind"] in TYPES[3:] and responses.get(str(qid),"").strip():
+                if use_ai:
+                    self.ai_model,result=grading_dialog(self.root,self.ai_model,q["stem"],q["answer"],responses[str(qid)])
+                    if result is None:
+                        use_ai=False
                 choice = messagebox.askyesnocancel("主观题自评",
                     f"{q['stem']}\n\n你的答案：{responses[str(qid)]}\n\n参考答案：{q['answer']}\n{q['explanation']}\n\n是否答对？选择取消可稍后继续自评。")
                 if choice is None:
