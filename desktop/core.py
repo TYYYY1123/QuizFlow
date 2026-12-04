@@ -4,6 +4,7 @@ import json
 import random
 import re
 import sqlite3
+import time
 from pathlib import Path
 
 TYPES = ("单选题", "多选题", "判断题", "简答题", "案例分析题")
@@ -175,6 +176,11 @@ class Store:
           question INTEGER NOT NULL REFERENCES questions(id), response TEXT NOT NULL, correct INTEGER NOT NULL,
           UNIQUE(session,question));
         """)
+        columns = {r["name"] for r in self.db.execute("PRAGMA table_info(sessions)")}
+        with self.db:
+            for name, definition in (("deadline","REAL"),("locked","INTEGER NOT NULL DEFAULT 0")):
+                if name not in columns:
+                    self.db.execute(f"ALTER TABLE sessions ADD COLUMN {name} {definition}")
     def banks(self):
         return self.db.execute("SELECT b.id,b.name,COUNT(q.id) n FROM banks b LEFT JOIN questions q ON q.bank=b.id GROUP BY b.id ORDER BY b.name").fetchall()
     def add_bank(self, name, questions):
@@ -209,9 +215,12 @@ class Store:
     def wrong(self, bank):
         return self.db.execute("""SELECT q.* FROM questions q JOIN attempts a ON a.id=
           (SELECT MAX(id) FROM attempts WHERE question=q.id) WHERE q.bank=? AND a.correct=0 ORDER BY q.id""",(bank,)).fetchall()
-    def start(self, bank, mode, count=None, quotas=None, blueprint=None):
+    def start(self, bank, mode, count=None, quotas=None, blueprint=None, minutes=None):
         if mode not in MODES:
             raise ValueError("未知模式")
+        if minutes is not None and (mode != MODES[2] or type(minutes) is not int or not 1 <= minutes <= 600):
+            raise ValueError("考试时长须为1至600分钟")
+        deadline = time.time() + minutes * 60 if minutes is not None else None
         rows = self.wrong(bank) if mode == MODES[3] else self.questions(bank)
         if blueprint is not None:
             if mode != MODES[2] or quotas is not None or count is not None:
@@ -239,16 +248,41 @@ class Store:
         if not rows:
             raise ValueError("没有可练习的题目")
         with self.db:
-            return self.db.execute("INSERT INTO sessions(bank,mode,qids) VALUES(?,?,?)",
-                (bank,mode,json.dumps([r["id"] for r in rows]))).lastrowid
+            return self.db.execute("INSERT INTO sessions(bank,mode,qids,deadline) VALUES(?,?,?,?)",
+                (bank,mode,json.dumps([r["id"] for r in rows]),deadline)).lastrowid
     def session(self, sid):
         return self.db.execute("SELECT * FROM sessions WHERE id=?",(sid,)).fetchone()
     def unfinished(self, bank):
         return self.db.execute("SELECT * FROM sessions WHERE bank=? AND done=0 ORDER BY id DESC",(bank,)).fetchall()
+    def remaining(self, sid):
+        s = self.session(sid)
+        return None if s["deadline"] is None else max(0, s["deadline"]-time.time())
+    def save_exam(self, sid, pos, response, destination=None):
+        s = self.session(sid)
+        qids = json.loads(s["qids"])
+        if s["mode"] != MODES[2] or s["done"] or s["locked"] or self.remaining(sid) == 0:
+            raise ValueError("试卷已锁定或考试时间已结束")
+        destination = pos if destination is None else destination
+        if not 0 <= pos < len(qids) or not 0 <= destination < len(qids):
+            raise ValueError("答题位置无效")
+        responses = json.loads(s["responses"])
+        if str(response).strip():
+            responses[str(qids[pos])] = str(response).strip()
+        else:
+            responses.pop(str(qids[pos]),None)
+        with self.db:
+            self.db.execute("UPDATE sessions SET responses=?,pos=? WHERE id=?",
+                (json.dumps(responses,ensure_ascii=False),destination,sid))
+    def lock_exam(self, sid):
+        s = self.session(sid)
+        if s["mode"] != MODES[2] or s["done"]:
+            raise ValueError("试卷状态无效")
+        with self.db:
+            self.db.execute("UPDATE sessions SET locked=1 WHERE id=?",(sid,))
     def save(self, sid, pos, response):
         s = self.session(sid)
         qids = json.loads(s["qids"])
-        if s["done"] or not 0 <= pos < len(qids):
+        if s["done"] or s["locked"] or self.remaining(sid) == 0 or not 0 <= pos < len(qids):
             raise ValueError("答题位置无效")
         responses = json.loads(s["responses"])
         responses[str(qids[pos])] = str(response)
@@ -260,14 +294,16 @@ class Store:
         if s["done"]:
             raise ValueError("本次练习已提交")
         qids, responses = json.loads(s["qids"]), json.loads(s["responses"])
-        if any(str(qid) not in responses for qid in qids):
+        if not s["locked"] and any(str(qid) not in responses for qid in qids):
             raise ValueError("还有未作答的题目")
         score = 0
         with self.db:
             for qid in qids:
                 q = self.get_question(qid)
-                response = responses[str(qid)]
-                if q["kind"] in TYPES[3:]:
+                response = responses.get(str(qid),"")
+                if not response.strip():
+                    correct = False
+                elif q["kind"] in TYPES[3:]:
                     if qid not in subjective:
                         raise ValueError("主观题尚未自评")
                     correct = bool(subjective[qid])
