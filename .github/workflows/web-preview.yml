@@ -1,0 +1,37 @@
+name: QuizFlow web preview
+on:
+  push:
+    branches: [main, 'feature/quizflow-desktop']
+    paths:
+      - 'web/**'
+      - '.github/workflows/web-preview.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  bundle:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --check web/app.js && node web/test_app.cjs
+      - name: Bundle single HTML
+        run: |
+          mkdir -p dist
+          python - <<'PY'
+          from pathlib import Path
+          p=Path("web")
+          html=(p/"index.html").read_text(encoding="utf-8")
+          html=html.replace('<link rel="stylesheet" href="style.css">','<style>\n'+(p/"style.css").read_text(encoding="utf-8")+'\n</style>')
+          html=html.replace('<script defer src="app.js"></script>','')
+          html=html.replace('</body>','<script>\n'+(p/"app.js").read_text(encoding="utf-8")+'\n</script>\n</body>')
+          Path("dist/QuizFlow-Garden.html").write_text(html,encoding="utf-8")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: QuizFlow-Garden-Web
+          path: dist/QuizFlow-Garden.html
+          retention-days: 30
+          if-no-files-found: error
