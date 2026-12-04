@@ -130,3 +130,13 @@ types 为每种题型的题数，topics 为相对知识点权重，可省略其�
 
 原有规则型自动出题器仍保留在 importer/ 下，暂未接入新版。
 
+
+## 学习花园 · 2.7
+
+桌面版采用奶白、浅绿和鼠尾草绿。普通练习客观题答对时显示短暂的烟花庆祝动画；考试期间不显示正确性反馈。完成练习后，每道题每天首次答对奖励 1 阳光和 1 露水（不补发旧版本历史奖励）。阳光可兑换小雏菊、郁金香、薰衣草及向日葵，露水用于浇水，成长到指定次数后开花。资源、奖励记录与花园状态存储于现有 SQLite 数据库，备份也包含它们。
+
+## 网页版预览
+
+`web/index.html` 可与同目录的 `style.css`、`app.js` 一起在浏览器打开。GitHub Actions 的 QuizFlow web preview 工作流也会打包成独立 HTML（Artifacts → QuizFlow-Garden-Web → 解压后打开 QuizFlow-Garden.html），无需 Python 或 EXE。网页版支持响应式首页、示例题库、标准六行 TXT 和结构化 JSON 导入、五类题型、四种练习模式、考试计时和答题卡、学习记录、烟花与花园。JSON 可为题目数组或 {name,questions} 对象，每题使用 stem、kind、options（A-H 键到选项文本）、answer、topic、explanation 字段。
+
+这是独立的轻量浏览器预览，不等同于桌面版全部功能；Word/PDF/Excel 导入、AI、复杂组卷和间隔复习暂未移植。浏览器 localStorage 数据与桌面 SQLite 不同步，清理浏览器站点数据可能丢失记录。当前未发布在线网站，不需要用户开启云端服务；如需固定网址，可后续配置静态托管。
