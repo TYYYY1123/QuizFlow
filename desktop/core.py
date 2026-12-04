@@ -189,6 +189,19 @@ class Store:
                 self.db.execute("INSERT OR IGNORE INTO questions(bank,stem,options,answer,kind,topic,explanation) VALUES(?,?,?,?,?,?,?)",
                     (bank,q["stem"],json.dumps(q["options"],ensure_ascii=False,sort_keys=True),q["answer"],q["kind"],q["topic"],q["explanation"]))
             return bank, self.db.total_changes-before
+    def edit_question(self, bank, qid, q):
+        # Preserve historical scoring: do not change a question already used in any session.
+        if not self.db.execute("SELECT 1 FROM questions WHERE id=? AND bank=?",(qid,bank)).fetchone():
+            raise ValueError("题目不存在")
+        for row in self.db.execute("SELECT qids FROM sessions WHERE bank=?",(bank,)):
+            if qid in json.loads(row["qids"]):
+                raise ValueError("题目已进入练习记录，不能直接覆盖；请在新题库导入修订版")
+        try:
+            with self.db:
+                self.db.execute("UPDATE questions SET stem=?,options=?,answer=?,kind=?,topic=?,explanation=? WHERE id=? AND bank=?",
+                    (q["stem"],json.dumps(q["options"],ensure_ascii=False,sort_keys=True),q["answer"],q["kind"],q["topic"],q["explanation"],qid,bank))
+        except sqlite3.IntegrityError as e:
+            raise ValueError("与题库中已有题目重复") from e
     def questions(self, bank):
         return self.db.execute("SELECT * FROM questions WHERE bank=? ORDER BY id",(bank,)).fetchall()
     def get_question(self, qid):
@@ -196,11 +209,16 @@ class Store:
     def wrong(self, bank):
         return self.db.execute("""SELECT q.* FROM questions q JOIN attempts a ON a.id=
           (SELECT MAX(id) FROM attempts WHERE question=q.id) WHERE q.bank=? AND a.correct=0 ORDER BY q.id""",(bank,)).fetchall()
-    def start(self, bank, mode, count=None, quotas=None):
+    def start(self, bank, mode, count=None, quotas=None, blueprint=None):
         if mode not in MODES:
             raise ValueError("未知模式")
         rows = self.wrong(bank) if mode == MODES[3] else self.questions(bank)
-        if quotas is not None:
+        if blueprint is not None:
+            if mode != MODES[2] or quotas is not None or count is not None:
+                raise ValueError("组卷配置只能单独用于模拟考试")
+            from study_tools import select_blueprint
+            rows = select_blueprint(rows, blueprint)
+        elif quotas is not None:
             selected = []
             if mode != MODES[2] or any(k not in TYPES or not isinstance(n,int) or n<0 for k,n in quotas.items()):
                 raise ValueError("题型配额无效")
