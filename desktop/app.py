@@ -1,6 +1,7 @@
 """Launch with: python desktop/app.py"""
 import json
 import math
+import sys
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
@@ -11,7 +12,7 @@ from revision import revision_items, overview, export_report
 from ai_dialog import generate_dialog, grading_dialog
 from exam_requirements import parse_notice
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(sys._MEIPASS) if getattr(sys,"frozen",False) else Path(__file__).resolve().parent.parent
 DATA = Path.home() / ".quizflow"
 BG, INK, MUTED, ACCENT = "#f3f6fb", "#182943", "#596c85", "#315dc5"
 
@@ -663,5 +664,37 @@ class App:
         self.store.db.close()
         self.root.destroy()
 
+def packaged_check(output):
+    """Test packaged imports and sample data using a temporary, isolated database."""
+    from tempfile import TemporaryDirectory
+    from docx import Document
+    from openpyxl import Workbook
+    from PyPDF2 import PdfReader
+    import traceback
+    output=Path(output)
+    try:
+        with TemporaryDirectory() as tmp:
+            db=Store(Path(tmp)/"test.sqlite3")
+            try:
+                qs,warnings=import_file(ROOT/"data"/"questions.txt")
+                if not qs:
+                    raise RuntimeError("packaged sample data missing or invalid")
+                bank,_=db.add_bank("Packaging check",qs)
+                if not db.questions(bank):
+                    raise RuntimeError("packaged database failed")
+                root=tk.Tk()
+                root.withdraw()
+                root.update_idletasks()
+                root.destroy()
+            finally:
+                db.db.close()
+        output.write_text("OK",encoding="utf-8")
+    except Exception:
+        output.write_text(traceback.format_exc(),encoding="utf-8")
+        raise
+
 if __name__ == "__main__":
-    App(tk.Tk()).root.mainloop()
+    if len(sys.argv)==3 and sys.argv[1]=="--self-test":
+        packaged_check(sys.argv[2])
+    else:
+        App(tk.Tk()).root.mainloop()
