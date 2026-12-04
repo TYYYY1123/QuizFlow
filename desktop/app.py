@@ -4,6 +4,8 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 from core import Store, TYPES, MODES, import_file, is_correct
+from editor import preview, edit_one
+from study_tools import read_notes, generate_from_notes, load_blueprint
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = Path.home() / ".quizflow"
@@ -54,7 +56,8 @@ class App:
         top = ttk.Frame(self.page)
         top.pack(fill="x", pady=(0,10))
         self.btn(top,"导入文件",self.choose_import,True).pack(side="left",padx=(0,8))
-        self.btn(top,"加载原项目示例",self.sample).pack(side="left")
+        self.btn(top,"加载原项目示例",self.sample).pack(side="left",padx=(0,8))
+        self.btn(top,"笔记转练习",self.notes).pack(side="left")
         ttk.Label(self.page,text="我的题库",font=("Microsoft YaHei UI",14,"bold")).pack(anchor="w",pady=(8,4))
         banks = self.store.banks()
         self.rows = {str(b["id"]):b for b in banks}
@@ -75,7 +78,9 @@ class App:
         extra = ttk.Frame(self.page)
         extra.pack(fill="x",pady=12)
         self.btn(extra,"继续未完成练习",self.resume).pack(side="left",padx=(0,6))
-        self.btn(extra,"学习记录与知识点",self.stats).pack(side="left")
+        self.btn(extra,"学习记录与知识点",self.stats).pack(side="left",padx=(0,6))
+        self.btn(extra,"管理题目",self.manage).pack(side="left",padx=(0,6))
+        self.btn(extra,"按组卷配置考试",self.blueprint).pack(side="left")
         summary = ttk.Label(self.page,text="",foreground=MUTED,wraplength=750)
         summary.pack(anchor="w")
         def update_summary():
@@ -116,25 +121,83 @@ class App:
     def load(self,path,name):
         try:
             qs,warnings = import_file(path)
-            details = "\n".join(warnings[:8])
-            if len(warnings)>8:
-                details += f"\n另有 {len(warnings)-8} 条未识别记录"
-            if not qs:
-                messagebox.showwarning("没有有效题目","文件中没有可识别且带答案的题目。\n"+details)
-                return
-            types = " / ".join(f"{k} {sum(q['kind']==k for q in qs)}" for k in TYPES if any(q["kind"]==k for q in qs))
-            if not messagebox.askyesno("导入预览",f"识别到 {len(qs)} 道题：\n{types}\n"
-                    + (f"\n跳过 {len(warnings)} 条：\n{details}\n" if warnings else "")
-                    + "\n确认导入有效题目？"):
-                return
-            name = simpledialog.askstring("题库名称","输入新题库名称；同名则追加去重。",initialvalue=name,parent=self.root)
-            if name is None:
-                return
-            self.bank,n = self.store.add_bank(name,qs)
-            messagebox.showinfo("导入完成",f"新增 {n} 道题，重复题自动跳过。")
-            self.home()
+            self.save_import(qs,warnings,name)
         except Exception as e:
             messagebox.showerror("导入失败",str(e))
+
+    def notes(self):
+        path = filedialog.askopenfilename(parent=self.root,title="选择术语：定义格式的笔记",
+            filetypes=[("复习笔记","*.txt *.docx *.pdf")])
+        if not path:
+            return
+        try:
+            qs, skipped = generate_from_notes(read_notes(path))
+            self.save_import(qs,skipped,Path(path).stem+" · 笔记练习")
+        except Exception as e:
+            messagebox.showerror("转换失败",str(e))
+
+    def save_import(self,qs,warnings,name):
+        if not qs:
+            messagebox.showwarning("没有自动识别的题目","可以在校对窗口手动新增题目。\n"+"\n".join(warnings[:5]))
+        checked = preview(self.root,qs,warnings)
+        if not checked:
+            return
+        name = simpledialog.askstring("题库名称","输入新题库名称；同名则追加去重。",initialvalue=name,parent=self.root)
+        if name is None:
+            return
+        self.bank,n = self.store.add_bank(name,checked)
+        messagebox.showinfo("导入完成",f"新增 {n} 道题，重复题自动跳过。")
+        self.home()
+
+    def manage(self):
+        if not self.need_bank():
+            return
+        self.clear()
+        self.heading("题库管理","双击修改尚未进入练习的题目。已有答题记录的原题保持不变，以保护历史成绩。")
+        tree = self.tree(("kind","stem","topic"),("题型","题干","知识点"),(110,430,140),height=12)
+        for r in self.store.questions(self.bank):
+            tree.insert("","end",iid=str(r["id"]),values=(r["kind"],r["stem"],r["topic"]))
+        def edit(event=None):
+            ids = tree.selection()
+            if not ids:
+                return
+            qid = int(ids[0])
+            old = dict(self.store.get_question(qid))
+            old["options"] = json.loads(old["options"])
+            new = edit_one(self.root,old)
+            if new:
+                try:
+                    self.store.edit_question(self.bank,qid,new)
+                    self.manage()
+                except ValueError as e:
+                    messagebox.showwarning("不能修改",str(e))
+        def add():
+            new = edit_one(self.root,{"kind":TYPES[0],"options":{},"topic":"未分类"})
+            if new:
+                bank_name = next(b["name"] for b in self.store.banks() if b["id"]==self.bank)
+                _,n = self.store.add_bank(bank_name,[new])
+                if not n:
+                    messagebox.showinfo("提示","该题已存在。")
+                self.manage()
+        tree.bind("<Double-1>",edit)
+        bottom = ttk.Frame(self.page)
+        bottom.pack(fill="x",pady=12)
+        self.btn(bottom,"返回",self.home).pack(side="left")
+        self.btn(bottom,"新增题目",add,True).pack(side="right")
+        self.btn(bottom,"修改选中题",edit).pack(side="right",padx=6)
+
+    def blueprint(self):
+        if not self.need_bank():
+            return
+        path = filedialog.askopenfilename(parent=self.root,title="导入 JSON 组卷配置",
+            filetypes=[("组卷配置","*.json")])
+        if path:
+            try:
+                plan = load_blueprint(path)
+                self.sid = self.store.start(self.bank,MODES[2],blueprint=plan)
+                self.show_question()
+            except Exception as e:
+                messagebox.showwarning("无法组卷",str(e))
 
     def need_bank(self):
         if self.bank is None:
