@@ -352,6 +352,7 @@ class Store:
     def backup(self,path):
         import os
         import tempfile
+        from contextlib import closing
         from pathlib import Path
         destination=Path(path).resolve()
         original=Path(self.db.execute("PRAGMA database_list").fetchone()["file"]).resolve()
@@ -362,7 +363,7 @@ class Store:
         fd,tmp=tempfile.mkstemp(prefix=".quizflow-backup-",dir=destination.parent)
         os.close(fd)
         try:
-            with sqlite3.connect(tmp) as target:
+            with closing(sqlite3.connect(tmp)) as target:
                 self.db.backup(target)
             # Atomic no-overwrite placement on the same filesystem.
             os.link(tmp,destination)
