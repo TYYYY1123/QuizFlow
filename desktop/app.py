@@ -1,5 +1,6 @@
 """Launch with: python desktop/app.py"""
 import json
+import math
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
@@ -31,12 +32,18 @@ class App:
         style.configure("TCheckbutton", background=BG, foreground=INK, font=("Microsoft YaHei UI", 11))
         self.bank = None
         self.sid = None
+        self.exam_timer = None
+        self.exam_save = None
         self.page = ttk.Frame(root, padding=24)
         self.page.pack(fill="both", expand=True)
         root.protocol("WM_DELETE_WINDOW", self.close)
         self.home()
 
     def clear(self):
+        if self.exam_timer is not None:
+            self.root.after_cancel(self.exam_timer)
+            self.exam_timer = None
+        self.exam_save = None
         for w in self.page.winfo_children():
             w.destroy()
 
@@ -194,7 +201,10 @@ class App:
         if path:
             try:
                 plan = load_blueprint(path)
-                self.sid = self.store.start(self.bank,MODES[2],blueprint=plan)
+                minutes = self.ask_duration()
+                if minutes is None:
+                    return
+                self.sid = self.store.start(self.bank,MODES[2],blueprint=plan,minutes=minutes or None)
                 self.show_question()
             except Exception as e:
                 messagebox.showwarning("无法组卷",str(e))
@@ -204,6 +214,10 @@ class App:
             messagebox.showinfo("提示","请先导入并选择一个题库。")
             return False
         return True
+
+    def ask_duration(self):
+        return simpledialog.askinteger("考试时长","请输入分钟数（0 表示不计时）。计时考试退出后仍继续计时。",
+            minvalue=0,maxvalue=600,initialvalue=30,parent=self.root)
 
     def start(self,mode):
         if not self.need_bank():
@@ -228,7 +242,10 @@ class App:
                 count = simpledialog.askinteger("练习题量",f"共 {len(rows)} 道可用题目",minvalue=1,maxvalue=len(rows),initialvalue=len(rows),parent=self.root)
                 if count is None:
                     return
-            self.sid = self.store.start(self.bank,mode,count,quotas)
+            minutes = self.ask_duration() if mode==MODES[2] else 0
+            if minutes is None:
+                return
+            self.sid = self.store.start(self.bank,mode,count,quotas,minutes=minutes or None)
             self.show_question()
         except ValueError as e:
             messagebox.showwarning("无法开始",str(e))
@@ -240,7 +257,7 @@ class App:
         if not rows:
             messagebox.showinfo("提示","没有未完成的练习。")
             return
-        descriptions = "\n".join(f"{r['id']}：{r['mode']} · {r['pos']}/{len(json.loads(r['qids']))}" for r in rows[:15])
+        descriptions = "\n".join(f"{r['id']}：{r['mode']} · {len(json.loads(r['responses']))}/{len(json.loads(r['qids']))}" for r in rows[:15])
         selected = simpledialog.askinteger("继续练习","输入练习编号：\n"+descriptions,initialvalue=rows[0]["id"],parent=self.root)
         if selected is None:
             return
@@ -254,16 +271,46 @@ class App:
         s = self.store.session(self.sid)
         qids = json.loads(s["qids"])
         pos = s["pos"]
-        if pos >= len(qids):
+        exam = s["mode"]==MODES[2]
+        if exam:
+            if s["locked"] or self.store.remaining(self.sid)==0:
+                self.store.lock_exam(self.sid)
+                self.finish()
+                return
+            pos = min(pos,len(qids)-1)
+        elif pos >= len(qids):
             self.finish()
             return
         q = self.store.get_question(qids[pos])
         self.clear()
         self.heading(s["mode"],f"第 {pos+1} / {len(qids)} 题   ·   {q['kind']}   ·   {q['topic']}")
-        ttk.Progressbar(self.page,maximum=len(qids),value=pos).pack(fill="x",pady=(0,12))
+        responses = json.loads(s["responses"])
+        progress = ttk.Progressbar(self.page,maximum=len(qids),value=len(responses))
+        progress.pack(fill="x",pady=(0,8))
+        if exam:
+            clock = ttk.Label(self.page,foreground=ACCENT)
+            clock.pack(anchor="e")
+            card = ttk.Frame(self.page)
+            card.pack(fill="x",pady=(0,8))
+            card_buttons = []
+            # A compact card for large exams: all question numbers in a scrollable dropdown.
+            jump = tk.StringVar()
+            card_select = ttk.Combobox(card,textvariable=jump,state="readonly",width=22)
+            card_select.pack(side="left")
+            count_label = ttk.Label(card,text="")
+            count_label.pack(side="left",padx=8)
+            def refresh_card():
+                now = json.loads(self.store.session(self.sid)["responses"])
+                labels = [f"{i+1} · {'已答' if str(qid) in now else '未答'}" for i,qid in enumerate(qids)]
+                card_select.configure(values=labels)
+                card_select.current(pos)
+                progress.configure(value=len(now))
+                count_label.configure(text=f"已答 {len(now)} / {len(qids)}")
+            refresh_card()
         bottom = ttk.Frame(self.page)
         bottom.pack(side="bottom",fill="x",pady=(12,0))
-        self.btn(bottom,"保存进度并返回",self.home).pack(side="left")
+        if not exam:
+            self.btn(bottom,"保存进度并返回",self.home).pack(side="left")
         wrap = max(420,self.root.winfo_width()-95)
         # Long stems and answer options stay scrollable on small screens.
         outer = ttk.Frame(self.page)
@@ -279,20 +326,81 @@ class App:
         canvas.bind("<Configure>",lambda e:canvas.itemconfigure(window,width=e.width))
         ttk.Label(body,text=q["stem"],font=("Microsoft YaHei UI",15,"bold"),wraplength=wrap,justify="left").pack(anchor="w",pady=(8,20))
         options = json.loads(q["options"])
+        previous = responses.get(str(q["id"]),"")
         if q["kind"] in TYPES[3:]:
             answer = tk.Text(body,height=8,wrap="word",font=("Microsoft YaHei UI",12))
             answer.pack(fill="x",pady=8)
+            answer.insert("1.0",previous)
             get = lambda:answer.get("1.0","end-1c").strip()
         elif q["kind"]==TYPES[1]:
-            variables = {k:tk.BooleanVar() for k in options}
+            variables = {k:tk.BooleanVar(value=k in previous) for k in options}
             for k,v in options.items():
                 ttk.Checkbutton(body,text=f"{k}. {v}",variable=variables[k]).pack(anchor="w",pady=5)
             get = lambda:"".join(k for k in variables if variables[k].get())
         else:
-            var = tk.StringVar()
+            var = tk.StringVar(value=previous)
             for k,v in options.items():
                 ttk.Radiobutton(body,text=f"{k}. {v}",value=k,variable=var).pack(anchor="w",pady=6)
             get = var.get
+        if exam:
+            def persist(destination=pos):
+                if self.store.remaining(self.sid)==0:
+                    return False
+                self.store.save_exam(self.sid,pos,get(),destination)
+                return True
+            self.exam_save = persist
+            def auto_save(*args):
+                if persist():
+                    refresh_card()
+            if q["kind"] in TYPES[3:]:
+                answer.bind("<KeyRelease>",auto_save)
+                answer.bind("<<Paste>>",lambda e:self.root.after_idle(auto_save))
+            elif q["kind"]==TYPES[1]:
+                for v in variables.values():
+                    v.trace_add("write",auto_save)
+            else:
+                var.trace_add("write",auto_save)
+            def navigate(destination):
+                if persist(destination):
+                    self.show_question()
+            def leave():
+                persist()
+                self.home()
+            def lock_and_finish():
+                self.clear()
+                self.store.lock_exam(self.sid)
+                self.finish()
+            def hand_in():
+                if not persist():
+                    lock_and_finish()
+                    return
+                n = len(json.loads(self.store.session(self.sid)["responses"]))
+                if messagebox.askyesno("确认交卷",f"已答 {n} 题，未答 {len(qids)-n} 题（未答计零分）。交卷后不能修改。确认提交？"):
+                    if self.sid == s["id"] and self.exam_save is not None:
+                        lock_and_finish()
+            card_select.bind("<<ComboboxSelected>>",lambda e:navigate(card_select.current()))
+            self.btn(bottom,"保存返回",leave).pack(side="left")
+            self.btn(bottom,"上一题",lambda:navigate(pos-1)).pack(side="left",padx=4) if pos else None
+            self.btn(bottom,"下一题",lambda:navigate(pos+1)).pack(side="left",padx=4) if pos+1<len(qids) else None
+            self.btn(bottom,"交卷",hand_in,True).pack(side="right")
+            def tick():
+                self.exam_timer = None
+                remaining = self.store.remaining(s["id"])
+                if remaining is None:
+                    clock.configure(text="不限时考试")
+                    return
+                if remaining <= 0:
+                    self.clear()
+                    self.store.lock_exam(s["id"])
+                    messagebox.showinfo("考试结束","考试时间已到，已锁定试卷。未作答题目计零分。")
+                    self.finish()
+                    return
+                seconds = math.ceil(remaining)
+                clock.configure(text=f"剩余时间  {seconds//60:02d}:{seconds%60:02d}",
+                                foreground="#b3261e" if seconds<=60 else ACCENT)
+                self.exam_timer = self.root.after(250,tick)
+            tick()
+            return
         def submit():
             response = get()
             if not response:
@@ -312,7 +420,7 @@ class App:
         subjective = {}
         for qid in json.loads(s["qids"]):
             q = self.store.get_question(qid)
-            if q["kind"] in TYPES[3:]:
+            if q["kind"] in TYPES[3:] and responses.get(str(qid),"").strip():
                 choice = messagebox.askyesnocancel("主观题自评",
                     f"{q['stem']}\n\n你的答案：{responses[str(qid)]}\n\n参考答案：{q['answer']}\n{q['explanation']}\n\n是否答对？选择取消可稍后继续自评。")
                 if choice is None:
@@ -356,6 +464,9 @@ class App:
         self.btn(self.page,"返回学习工作台",self.home,True).pack(anchor="e",pady=10)
 
     def close(self):
+        if self.exam_save is not None:
+            self.exam_save()
+        self.clear()
         self.store.db.close()
         self.root.destroy()
 
