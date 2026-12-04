@@ -14,26 +14,49 @@ from exam_requirements import parse_notice
 
 ROOT = Path(sys._MEIPASS) if getattr(sys,"frozen",False) else Path(__file__).resolve().parent.parent
 DATA = Path.home() / ".quizflow"
-BG, INK, MUTED, ACCENT = "#f3f6fb", "#182943", "#596c85", "#315dc5"
+BG, INK, MUTED, ACCENT = "#F4F5FA", "#25263D", "#73768B", "#6554C0"
+PANEL, LINE, SOFT, NAV = "#FFFFFF", "#E5E5EF", "#EEEAFE", "#27233F"
 
 class App:
     def __init__(self, root):
         self.root = root
         root.title("QuizFlow · 学习工作台")
-        root.geometry("900x680")
-        root.minsize(620, 520)
+        root.geometry("1040x740")
+        root.minsize(820, 600)
         root.configure(bg=BG)
         DATA.mkdir(exist_ok=True)
         self.store = Store(DATA / "study.sqlite3")
         style = ttk.Style(root)
         style.theme_use("clam")
+        style.configure(".", font=("Microsoft YaHei UI", 10), background=BG, foreground=INK)
         style.configure("TFrame", background=BG)
         style.configure("TLabel", background=BG, foreground=INK, font=("Microsoft YaHei UI", 11))
-        style.configure("TButton", font=("Microsoft YaHei UI", 10), padding=9)
-        style.configure("Accent.TButton", background=ACCENT, foreground="white")
-        style.map("Accent.TButton", background=[("active", "#254ba6")])
+        style.configure("TButton", font=("Microsoft YaHei UI", 10), padding=(14,9),
+                        background=PANEL, foreground=INK, bordercolor=LINE, lightcolor=PANEL,
+                        darkcolor=PANEL, relief="flat", focuscolor=SOFT)
+        style.map("TButton", background=[("pressed",SOFT),("active","#F0EDFA")],
+                  foreground=[("disabled","#A2A2B3")])
+        style.configure("Accent.TButton", background=ACCENT, foreground="white", bordercolor=ACCENT,
+                        lightcolor=ACCENT,darkcolor=ACCENT)
+        style.map("Accent.TButton", background=[("pressed","#4938A4"),("active","#7666D3")],
+                  foreground=[("disabled","#E2DFF5"),("!disabled","white")])
         style.configure("TRadiobutton", background=BG, foreground=INK, font=("Microsoft YaHei UI", 11))
         style.configure("TCheckbutton", background=BG, foreground=INK, font=("Microsoft YaHei UI", 11))
+        style.map("TRadiobutton", background=[("active",SOFT)])
+        style.map("TCheckbutton", background=[("active",SOFT)])
+        style.configure("Treeview", background=PANEL, fieldbackground=PANEL, foreground=INK,
+                        rowheight=34, bordercolor=LINE, lightcolor=PANEL,darkcolor=PANEL, relief="flat")
+        style.configure("Treeview.Heading", background=SOFT,foreground=INK, relief="flat",
+                        bordercolor=SOFT, padding=(8,8),font=("Microsoft YaHei UI",10,"bold"))
+        style.map("Treeview",background=[("selected",SOFT)],foreground=[("selected","#4A389E")])
+        style.configure("Horizontal.TProgressbar",troughcolor=SOFT,background=ACCENT,
+                        bordercolor=SOFT,lightcolor=ACCENT,darkcolor=ACCENT,thickness=8)
+        style.configure("Vertical.TScrollbar",background="#DAD8E8",troughcolor=PANEL,
+                        bordercolor=PANEL,lightcolor=PANEL,darkcolor=PANEL,arrowsize=12)
+        root.option_add("*Text.background", PANEL)
+        root.option_add("*Text.foreground", INK)
+        root.option_add("*Text.insertBackground", ACCENT)
+        root.option_add("*Text.relief", "flat")
         self.bank = None
         self.sid = None
         self.exam_timer = None
@@ -49,6 +72,7 @@ class App:
             self.root.after_cancel(self.exam_timer)
             self.exam_timer = None
         self.exam_save = None
+        self.page.configure(padding=24)
         for w in self.page.winfo_children():
             w.destroy()
 
@@ -64,55 +88,117 @@ class App:
     def home(self):
         self.sid = None
         self.clear()
-        self.heading("QuizFlow  /  学习工作台", "按学科管理题库 · 自由练习 · 模拟考试 · 错题复盘")
-        top = ttk.Frame(self.page)
-        top.pack(fill="x", pady=(0,10))
-        self.btn(top,"导入文件",self.choose_import,True).pack(side="left",padx=(0,8))
-        self.btn(top,"加载原项目示例",self.sample).pack(side="left",padx=(0,8))
-        self.btn(top,"笔记转练习",self.notes).pack(side="left",padx=(0,8))
-        self.btn(top,"AI 智能出题",self.ai_generate,True).pack(side="left")
-        ttk.Label(self.page,text="我的题库",font=("Microsoft YaHei UI",14,"bold")).pack(anchor="w",pady=(8,4))
-        banks = self.store.banks()
-        self.rows = {str(b["id"]):b for b in banks}
-        tree = self.tree(("name","n","wrong"),("题库名称","题目数量","待复习错题"),(320,100,120),height=6)
-        for b in banks:
-            tree.insert("", "end", iid=str(b["id"]),values=(b["name"],b["n"],len(self.store.wrong(b["id"]))))
-        def select(event=None):
-            ids = tree.selection()
-            self.bank = int(ids[0]) if ids else None
-            if self.bank is not None:
-                update_summary()
-        tree.bind("<<TreeviewSelect>>",select)
-        ttk.Label(self.page,text="选择练习方式",font=("Microsoft YaHei UI",14,"bold")).pack(anchor="w",pady=(16,4))
-        modes = ttk.Frame(self.page)
-        modes.pack(fill="x")
-        for mode in MODES[:4]:
-            self.btn(modes,mode,lambda m=mode:self.start(m),mode==MODES[0]).pack(side="left",padx=(0,6))
-        extra = ttk.Frame(self.page)
-        extra.pack(fill="x",pady=12)
-        self.btn(extra,"继续未完成练习",self.resume).pack(side="left",padx=(0,6))
-        self.btn(extra,"学习记录与知识点",self.stats).pack(side="left",padx=(0,6))
-        self.btn(extra,"管理题目",self.manage).pack(side="left",padx=(0,6))
-        self.btn(extra,"按组卷配置考试",self.blueprint).pack(side="left")
-        revision = ttk.Frame(self.page)
-        revision.pack(fill="x",pady=(0,8))
-        self.btn(revision,"今日推荐复习",self.revision,True).pack(side="left",padx=(0,8))
-        self.btn(revision,"识别考试要求",self.notice_exam).pack(side="left",padx=(0,8))
-        self.btn(revision,"备份学习数据",self.backup).pack(side="left")
-        summary = ttk.Label(self.page,text="",foreground=MUTED,wraplength=750)
-        summary.pack(anchor="w")
-        def update_summary():
-            hist = self.store.history(self.bank)
-            pending = self.store.unfinished(self.bank)
-            summary.configure(text=f"已完成 {len(hist)} 次练习  ·  未完成 {len(pending)} 次  ·  本地自动保存")
+        self.page.configure(padding=0)
+        sidebar=tk.Frame(self.page,bg=NAV,width=194)
+        sidebar.pack(side="left",fill="y")
+        sidebar.pack_propagate(False)
+        def nav_label(text,size=10,color="#BDB6D4",bold=False):
+            tk.Label(sidebar,text=text,bg=NAV,fg=color,
+                font=("Microsoft YaHei UI",size,"bold" if bold else "normal"),anchor="w").pack(fill="x",padx=20)
+        tk.Label(sidebar,text="Q / F",bg=ACCENT,fg="white",font=("Segoe UI",18,"bold"),
+                 padx=12,pady=8).pack(anchor="w",padx=20,pady=(26,10))
+        nav_label("QuizFlow",20,"white",True)
+        nav_label("你的学习空间",10)
+        def nav(text,cmd,active=False):
+            base="#403858" if active else NAV
+            button=tk.Button(sidebar,text=text,command=cmd,bg=base,fg="#FFFFFF" if active else "#DCD8E9",
+                      activebackground="#51466F",activeforeground="white",relief="flat",bd=0,
+                      anchor="w",padx=12,pady=10,font=("Microsoft YaHei UI",11),cursor="hand2")
+            button.pack(fill="x",padx=12,pady=2)
+        tk.Frame(sidebar,height=1,bg="#4A4264").pack(fill="x",padx=20,pady=20)
+        nav("学习首页",self.home,True)
+        nav("今日推荐复习",self.revision)
+        nav("学习记录与知识点",self.stats)
+        nav("管理题目",self.manage)
+        nav("继续未完成练习",self.resume)
+        tk.Frame(sidebar,height=1,bg="#4A4264").pack(fill="x",padx=20,pady=14)
+        nav("识别考试要求",self.notice_exam)
+        nav("按组卷配置考试",self.blueprint)
+        nav("备份学习数据",self.backup)
+        tk.Label(sidebar,text="V 2.6  ·  本地学习空间",bg=NAV,fg="#A69DBE",
+                 font=("Microsoft YaHei UI",9)).pack(side="bottom",pady=16)
+        main=tk.Frame(self.page,bg=BG,padx=24,pady=20)
+        main.pack(side="left",fill="both",expand=True)
+        def label(parent,text,size=11,color=INK,bg=BG,bold=False,**kw):
+            return tk.Label(parent,text=text,fg=color,bg=bg,anchor="w",
+                font=("Microsoft YaHei UI",size,"bold" if bold else "normal"),**kw)
+        head=tk.Frame(main,bg=BG)
+        head.pack(fill="x")
+        label(head,"学习工作台",24,bold=True).pack(side="left")
+        self.btn(head,"＋ 导入题库",self.choose_import,True).pack(side="right")
+        label(main,"每天进步一点点，慢慢把不会的变成会的。",10,MUTED).pack(anchor="w",pady=(2,16))
+        banks=self.store.banks()
+        self.rows={str(b["id"]):b for b in banks}
+        if str(self.bank) not in self.rows:
+            self.bank=banks[0]["id"] if banks else None
+        stats=tk.Frame(main,bg=BG)
+        stats.pack(fill="x")
+        values=[]
+        for i,(title,color) in enumerate([("题库总题量",ACCENT),("待重做错题","#C26A56"),("已完成练习","#397C74")]):
+            stats.columnconfigure(i,weight=1,uniform="metrics")
+            card=tk.Frame(stats,bg=PANEL,highlightbackground=LINE,highlightthickness=1,padx=14,pady=11)
+            card.grid(row=0,column=i,sticky="nsew",padx=(0,8) if i<2 else 0)
+            label(card,title,10,MUTED,PANEL).pack(anchor="w")
+            v=label(card,"0",23,color,PANEL,True)
+            v.pack(anchor="w",pady=(3,0))
+            values.append(v)
+        section=tk.Frame(main,bg=BG)
+        section.pack(fill="x",pady=(18,6))
+        label(section,"我的题库",15,bold=True).pack(side="left")
+        label(section,f"{len(banks)} 个题库",10,MUTED).pack(side="right")
+        library=tk.Frame(main,bg=PANEL,highlightbackground=LINE,highlightthickness=1)
+        library.pack(fill="both",expand=True)
         if banks:
-            if str(self.bank) not in self.rows:
-                self.bank = banks[0]["id"]
+            tree=ttk.Treeview(library,columns=("name","n","wrong"),show="headings",height=4,selectmode="browse")
+            for col,title,width in [("name","题库名称",230),("n","题量",75),("wrong","错题",75)]:
+                tree.heading(col,text=title)
+                tree.column(col,width=width,minwidth=60,anchor="w",stretch=col=="name")
+            scroll=ttk.Scrollbar(library,orient="vertical",command=tree.yview)
+            tree.configure(yscrollcommand=scroll.set)
+            scroll.pack(side="right",fill="y")
+            tree.pack(fill="both",expand=True,padx=8,pady=8)
+            for b in banks:
+                tree.insert("","end",iid=str(b["id"]),values=(b["name"],b["n"],len(self.store.wrong(b["id"]))))
             tree.selection_set(str(self.bank))
-            update_summary()
         else:
-            self.bank = None
-            summary.configure(text="还没有题库？点击导入文件，或加载原项目示例开始体验。")
+            empty=tk.Frame(library,bg=PANEL)
+            empty.pack(expand=True,pady=12)
+            label(empty,"还没有题库",16,INK,PANEL,True).pack(anchor="center")
+            label(empty,"导入自己的资料，或者先体验示例题库。",10,MUTED,PANEL).pack(anchor="center",pady=5)
+            self.btn(empty,"加载原项目示例",self.sample).pack(pady=5)
+        modes=tk.Frame(main,bg=BG)
+        modes.pack(fill="x",pady=(14,0))
+        label(modes,"开始学习",15,bold=True).pack(anchor="w",pady=(0,6))
+        cards=tk.Frame(modes,bg=BG)
+        cards.pack(fill="x")
+        for i,(mode,desc) in enumerate(zip(MODES[:4],["按题目顺序","打乱题目","限时模拟","巩固薄弱点"])):
+            cards.columnconfigure(i,weight=1,uniform="modes")
+            tile=tk.Frame(cards,bg=PANEL,highlightbackground=LINE,highlightthickness=1,padx=4,pady=5)
+            tile.grid(row=0,column=i,sticky="nsew",padx=(0,6) if i<3 else 0)
+            self.btn(tile,mode,lambda m=mode:self.start(m),i==0).pack(fill="x")
+            label(tile,desc,9,MUTED,PANEL).pack(anchor="center",pady=(4,2))
+        bottom=tk.Frame(main,bg=BG)
+        bottom.pack(fill="x",pady=(12,0))
+        self.btn(bottom,"AI 智能出题",self.ai_generate,True).pack(side="left",padx=(0,6))
+        self.btn(bottom,"笔记转练习",self.notes).pack(side="left")
+        summary=label(main,"",9,MUTED)
+        summary.pack(anchor="w",pady=(8,0))
+        def update_summary(event=None):
+            if banks:
+                ids=tree.selection()
+                if ids:
+                    self.bank=int(ids[0])
+            if self.bank is None:
+                summary.configure(text="学习记录仅保存在你的电脑中。")
+                return
+            b=self.rows[str(self.bank)]
+            hist=self.store.history(self.bank)
+            for widget,value in zip(values,(b["n"],len(self.store.wrong(self.bank)),len(hist))):
+                widget.configure(text=str(value))
+            summary.configure(text=f"当前题库：{b['name']}  ·  未完成练习 {len(self.store.unfinished(self.bank))} 次  ·  本地自动保存")
+        if banks:
+            tree.bind("<<TreeviewSelect>>",update_summary)
+        update_summary()
 
     def tree(self, columns, labels, widths, height):
         frame = ttk.Frame(self.page)
