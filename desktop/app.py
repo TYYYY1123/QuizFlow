@@ -11,11 +11,12 @@ from study_tools import read_notes, generate_from_notes, load_blueprint
 from revision import revision_items, overview, export_report
 from ai_dialog import generate_dialog, grading_dialog
 from exam_requirements import parse_notice
+from garden_ui import garden_page, celebrate
 
 ROOT = Path(sys._MEIPASS) if getattr(sys,"frozen",False) else Path(__file__).resolve().parent.parent
 DATA = Path.home() / ".quizflow"
-BG, INK, MUTED, ACCENT = "#F4F5FA", "#25263D", "#73768B", "#6554C0"
-PANEL, LINE, SOFT, NAV = "#FFFFFF", "#E5E5EF", "#EEEAFE", "#27233F"
+BG, INK, MUTED, ACCENT = "#FAF9F3", "#263E33", "#65776A", "#47755A"
+PANEL, LINE, SOFT, NAV = "#FFFFFF", "#DCE5D8", "#E5F0DF", "#E4EDDF"
 
 class App:
     def __init__(self, root):
@@ -34,12 +35,12 @@ class App:
         style.configure("TButton", font=("Microsoft YaHei UI", 10), padding=(14,9),
                         background=PANEL, foreground=INK, bordercolor=LINE, lightcolor=PANEL,
                         darkcolor=PANEL, relief="flat", focuscolor=SOFT)
-        style.map("TButton", background=[("pressed",SOFT),("active","#F0EDFA")],
-                  foreground=[("disabled","#A2A2B3")])
+        style.map("TButton", background=[("pressed",SOFT),("active","#EDF4E9")],
+                  foreground=[("disabled","#A4B0A5")])
         style.configure("Accent.TButton", background=ACCENT, foreground="white", bordercolor=ACCENT,
                         lightcolor=ACCENT,darkcolor=ACCENT)
-        style.map("Accent.TButton", background=[("pressed","#4938A4"),("active","#7666D3")],
-                  foreground=[("disabled","#E2DFF5"),("!disabled","white")])
+        style.map("Accent.TButton", background=[("pressed","#365E46"),("active","#56866A")],
+                  foreground=[("disabled","#DDE9DC"),("!disabled","white")])
         style.configure("TRadiobutton", background=BG, foreground=INK, font=("Microsoft YaHei UI", 11))
         style.configure("TCheckbutton", background=BG, foreground=INK, font=("Microsoft YaHei UI", 11))
         style.map("TRadiobutton", background=[("active",SOFT)])
@@ -48,10 +49,10 @@ class App:
                         rowheight=34, bordercolor=LINE, lightcolor=PANEL,darkcolor=PANEL, relief="flat")
         style.configure("Treeview.Heading", background=SOFT,foreground=INK, relief="flat",
                         bordercolor=SOFT, padding=(8,8),font=("Microsoft YaHei UI",10,"bold"))
-        style.map("Treeview",background=[("selected",SOFT)],foreground=[("selected","#4A389E")])
+        style.map("Treeview",background=[("selected",SOFT)],foreground=[("selected","#365E46")])
         style.configure("Horizontal.TProgressbar",troughcolor=SOFT,background=ACCENT,
                         bordercolor=SOFT,lightcolor=ACCENT,darkcolor=ACCENT,thickness=8)
-        style.configure("Vertical.TScrollbar",background="#DAD8E8",troughcolor=PANEL,
+        style.configure("Vertical.TScrollbar",background="#CFDCCD",troughcolor=PANEL,
                         bordercolor=PANEL,lightcolor=PANEL,darkcolor=PANEL,arrowsize=12)
         root.option_add("*Text.background", PANEL)
         root.option_add("*Text.foreground", INK)
@@ -92,30 +93,31 @@ class App:
         sidebar=tk.Frame(self.page,bg=NAV,width=194)
         sidebar.pack(side="left",fill="y")
         sidebar.pack_propagate(False)
-        def nav_label(text,size=10,color="#BDB6D4",bold=False):
+        def nav_label(text,size=10,color="#637A66",bold=False):
             tk.Label(sidebar,text=text,bg=NAV,fg=color,
                 font=("Microsoft YaHei UI",size,"bold" if bold else "normal"),anchor="w").pack(fill="x",padx=20)
         tk.Label(sidebar,text="Q / F",bg=ACCENT,fg="white",font=("Segoe UI",18,"bold"),
                  padx=12,pady=8).pack(anchor="w",padx=20,pady=(26,10))
-        nav_label("QuizFlow",20,"white",True)
+        nav_label("QuizFlow",20,INK,True)
         nav_label("你的学习空间",10)
         def nav(text,cmd,active=False):
-            base="#403858" if active else NAV
-            button=tk.Button(sidebar,text=text,command=cmd,bg=base,fg="#FFFFFF" if active else "#DCD8E9",
-                      activebackground="#51466F",activeforeground="white",relief="flat",bd=0,
+            base="#C9DFC7" if active else NAV
+            button=tk.Button(sidebar,text=text,command=cmd,bg=base,fg=INK if active else "#344C3D",
+                      activebackground="#D2E6CE",activeforeground=INK,relief="flat",bd=0,
                       anchor="w",padx=12,pady=10,font=("Microsoft YaHei UI",11),cursor="hand2")
             button.pack(fill="x",padx=12,pady=2)
-        tk.Frame(sidebar,height=1,bg="#4A4264").pack(fill="x",padx=20,pady=20)
+        tk.Frame(sidebar,height=1,bg="#C9D9C5").pack(fill="x",padx=20,pady=20)
         nav("学习首页",self.home,True)
+        nav("我的学习花园",lambda:garden_page(self))
         nav("今日推荐复习",self.revision)
         nav("学习记录与知识点",self.stats)
         nav("管理题目",self.manage)
         nav("继续未完成练习",self.resume)
-        tk.Frame(sidebar,height=1,bg="#4A4264").pack(fill="x",padx=20,pady=14)
+        tk.Frame(sidebar,height=1,bg="#C9D9C5").pack(fill="x",padx=20,pady=14)
         nav("识别考试要求",self.notice_exam)
         nav("按组卷配置考试",self.blueprint)
         nav("备份学习数据",self.backup)
-        tk.Label(sidebar,text="V 2.6  ·  本地学习空间",bg=NAV,fg="#A69DBE",
+        tk.Label(sidebar,text="V 2.7  ·  每天一点绿意",bg=NAV,fg="#617B65",
                  font=("Microsoft YaHei UI",9)).pack(side="bottom",pady=16)
         main=tk.Frame(self.page,bg=BG,padx=24,pady=20)
         main.pack(side="left",fill="both",expand=True)
@@ -126,7 +128,11 @@ class App:
         head.pack(fill="x")
         label(head,"学习工作台",24,bold=True).pack(side="left")
         self.btn(head,"＋ 导入题库",self.choose_import,True).pack(side="right")
-        label(main,"每天进步一点点，慢慢把不会的变成会的。",10,MUTED).pack(anchor="w",pady=(2,16))
+        label(main,"每天进步一点点，慢慢把不会的变成会的。",10,MUTED).pack(anchor="w",pady=(2,10))
+        banner=tk.Frame(main,bg=SOFT,padx=14,pady=9)
+        banner.pack(fill="x",pady=(0,12))
+        label(banner,"GROW AT YOUR OWN PACE",9,ACCENT,SOFT,True).pack(side="left")
+        self.btn(banner,"去花园",lambda:garden_page(self)).pack(side="right")
         banks=self.store.banks()
         self.rows={str(b["id"]):b for b in banks}
         if str(self.bank) not in self.rows:
@@ -584,8 +590,10 @@ class App:
                 return
             self.store.save(self.sid,pos,response)
             if s["mode"]!=MODES[2] and q["kind"] not in TYPES[3:]:
-                messagebox.showinfo("答题反馈",("回答正确！" if is_correct(q,response) else "回答错误。")
-                    +f"\n正确答案：{q['answer']}\n{q['explanation']}")
+                if is_correct(q,response):
+                    celebrate(self.root,q["answer"],q["explanation"])
+                else:
+                    messagebox.showinfo("答题反馈",f"这题还需要再巩固一下。\n正确答案：{q['answer']}\n{q['explanation']}")
             self.show_question()
         self.btn(bottom,"提交本题 / 下一题",submit,True).pack(side="right")
 
