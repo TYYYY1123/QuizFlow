@@ -283,7 +283,7 @@ class App:
             return
         q = self.store.get_question(qids[pos])
         self.clear()
-        self.heading(s["mode"],f"第 {pos+1} / {len(qids)} 题   ·   {q['kind']}   ·   {q['topic']}")
+        self.heading(s["mode"],f"第 {pos+1} / {len(qids)} 题   ·   {q['kind']}" + ("" if exam else f"   ·   {q['topic']}"))
         responses = json.loads(s["responses"])
         progress = ttk.Progressbar(self.page,maximum=len(qids),value=len(responses))
         progress.pack(fill="x",pady=(0,8))
@@ -292,7 +292,6 @@ class App:
             clock.pack(anchor="e")
             card = ttk.Frame(self.page)
             card.pack(fill="x",pady=(0,8))
-            card_buttons = []
             # A compact card for large exams: all question numbers in a scrollable dropdown.
             jump = tk.StringVar()
             card_select = ttk.Combobox(card,textvariable=jump,state="readonly",width=22)
@@ -344,17 +343,18 @@ class App:
             get = var.get
         if exam:
             def persist(destination=pos):
-                if self.store.remaining(self.sid)==0:
+                if self.exam_save is not persist or self.sid != s["id"] or self.store.remaining(self.sid)==0:
                     return False
                 self.store.save_exam(self.sid,pos,get(),destination)
                 return True
             self.exam_save = persist
             def auto_save(*args):
-                if persist():
+                if self.exam_save is persist and persist():
                     refresh_card()
             if q["kind"] in TYPES[3:]:
                 answer.bind("<KeyRelease>",auto_save)
                 answer.bind("<<Paste>>",lambda e:self.root.after_idle(auto_save))
+                answer.bind("<<Cut>>",lambda e:self.root.after_idle(auto_save))
             elif q["kind"]==TYPES[1]:
                 for v in variables.values():
                     v.trace_add("write",auto_save)
@@ -376,7 +376,7 @@ class App:
                     return
                 n = len(json.loads(self.store.session(self.sid)["responses"]))
                 if messagebox.askyesno("确认交卷",f"已答 {n} 题，未答 {len(qids)-n} 题（未答计零分）。交卷后不能修改。确认提交？"):
-                    if self.sid == s["id"] and self.exam_save is not None:
+                    if self.sid == s["id"] and self.exam_save is persist:
                         lock_and_finish()
             card_select.bind("<<ComboboxSelected>>",lambda e:navigate(card_select.current()))
             self.btn(bottom,"保存返回",leave).pack(side="left")
