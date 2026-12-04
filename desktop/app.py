@@ -96,7 +96,8 @@ class App:
         revision = ttk.Frame(self.page)
         revision.pack(fill="x",pady=(0,8))
         self.btn(revision,"今日推荐复习",self.revision,True).pack(side="left",padx=(0,8))
-        self.btn(revision,"识别考试要求",self.notice_exam).pack(side="left")
+        self.btn(revision,"识别考试要求",self.notice_exam).pack(side="left",padx=(0,8))
+        self.btn(revision,"备份学习数据",self.backup).pack(side="left")
         summary = ttk.Label(self.page,text="",foreground=MUTED,wraplength=750)
         summary.pack(anchor="w")
         def update_summary():
@@ -513,10 +514,16 @@ class App:
         for qid in json.loads(s["qids"]):
             q = self.store.get_question(qid)
             if q["kind"] in TYPES[3:] and responses.get(str(qid),"").strip():
-                if use_ai:
+                saved=self.store.ai_feedback(sid,qid)
+                if use_ai and saved is None:
                     self.ai_model,result=grading_dialog(self.root,self.ai_model,q["stem"],q["answer"],responses[str(qid)])
                     if result is None:
                         use_ai=False
+                    else:
+                        self.store.save_ai_feedback(sid,qid,self.ai_model,result)
+                elif saved is not None:
+                    r=saved["result"]
+                    messagebox.showinfo("已保存的 AI 批改建议",f"建议分：{r['score']}/100\n覆盖：{'；'.join(r['matched'])}\n遗漏：{'；'.join(r['missing'])}\n建议：{r['feedback']}")
                 choice = messagebox.askyesnocancel("主观题自评",
                     f"{q['stem']}\n\n你的答案：{responses[str(qid)]}\n\n参考答案：{q['answer']}\n{q['explanation']}\n\n是否答对？选择取消可稍后继续自评。")
                 if choice is None:
@@ -535,7 +542,26 @@ class App:
             opts = "\n".join(f"{k}. {v}" for k,v in json.loads(a["options"]).items())
             box.insert("end",f"{i}. {'正确' if a['correct'] else '错误'} · {a['stem']}\n{opts}\n你的答案：{a['response']}\n参考答案：{a['answer']}\n{a['explanation']}\n\n")
         box.configure(state="disabled")
-        self.btn(self.page,"返回学习工作台",self.home,True).pack(anchor="e",pady=12)
+        def ai_history():
+            window=tk.Toplevel(self.root)
+            window.title("AI 批改记录")
+            window.geometry("700x540")
+            text=tk.Text(window,wrap="word",padx=12,pady=12)
+            text.pack(fill="both",expand=True)
+            found=False
+            for qid in json.loads(self.store.session(sid)["qids"]):
+                saved=self.store.ai_feedback(sid,qid)
+                if saved:
+                    found=True
+                    r=saved["result"]
+                    text.insert("end",f"{self.store.get_question(qid)['stem']}\n模型：{saved['model']} · 建议分：{r['score']}/100\n覆盖：{'；'.join(r['matched'])}\n遗漏：{'；'.join(r['missing'])}\n建议：{r['feedback']}\n\n")
+            if not found:
+                text.insert("end","本次没有已保存的 AI 批改建议。")
+            text.configure(state="disabled")
+        actions=ttk.Frame(self.page)
+        actions.pack(fill="x",pady=12)
+        self.btn(actions,"查看 AI 批改记录",ai_history).pack(side="left")
+        self.btn(actions,"返回学习工作台",self.home,True).pack(side="right")
 
     def revision(self):
         if not self.need_bank():
@@ -575,6 +601,16 @@ class App:
                 messagebox.showinfo("已导出","学习报告已保存。")
             except OSError as e:
                 messagebox.showerror("导出失败",str(e))
+
+    def backup(self):
+        path=filedialog.asksaveasfilename(parent=self.root,title="备份所有题库和学习数据",
+            defaultextension=".sqlite3",filetypes=[("SQLite 数据库","*.sqlite3")],initialfile="QuizFlow-backup.sqlite3")
+        if path:
+            try:
+                self.store.backup(path)
+                messagebox.showinfo("备份成功","已保存所有题库、成绩和批改记录。请妥善保管。")
+            except (OSError,ValueError) as e:
+                messagebox.showwarning("备份失败",str(e))
 
     def stats(self):
         if not self.need_bank():
