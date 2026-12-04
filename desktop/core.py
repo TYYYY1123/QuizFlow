@@ -4,6 +4,7 @@ import json
 import random
 import re
 import sqlite3
+import garden
 import time
 from pathlib import Path
 
@@ -180,6 +181,7 @@ class Store:
           model TEXT NOT NULL, response TEXT NOT NULL, result TEXT NOT NULL,
           created TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(session,question));
         """)
+        garden.init(self.db)
         columns = {r["name"] for r in self.db.execute("PRAGMA table_info(sessions)")}
         with self.db:
             for name, definition in (("deadline","REAL"),("locked","INTEGER NOT NULL DEFAULT 0")):
@@ -318,6 +320,8 @@ class Store:
                 else:
                     correct = is_correct(q,response)
                 score += int(correct)
+                if correct:
+                    garden.reward(self.db,qid)
                 self.db.execute("INSERT INTO attempts(session,question,response,correct) VALUES(?,?,?,?)",
                                 (sid,qid,response,int(correct)))
             self.db.execute("UPDATE sessions SET done=1,finished=CURRENT_TIMESTAMP WHERE id=?",(sid,))
