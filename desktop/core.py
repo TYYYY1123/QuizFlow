@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 
 TYPES = ("单选题", "多选题", "判断题", "简答题", "案例分析题")
-MODES = ("顺序练习", "随机练习", "模拟考试", "错题重做")
+MODES = ("顺序练习", "随机练习", "模拟考试", "错题重做", "推荐复习")
 ALIASES = {"single": TYPES[0], "multiple": TYPES[1], "truefalse": TYPES[2],
            "short": TYPES[3], "case": TYPES[4], "选择题": TYPES[0], "单选": TYPES[0],
            "多选": TYPES[1], "判断": TYPES[2], "简答": TYPES[3], "案例": TYPES[4]}
@@ -222,6 +222,10 @@ class Store:
             raise ValueError("考试时长须为1至600分钟")
         deadline = time.time() + minutes * 60 if minutes is not None else None
         rows = self.wrong(bank) if mode == MODES[3] else self.questions(bank)
+        if mode == MODES[4]:
+            from revision import recommended_ids
+            ids = recommended_ids(self,bank,limit=count if count is not None else 20)
+            rows = [self.get_question(qid) for qid in ids]
         if blueprint is not None:
             if mode != MODES[2] or quotas is not None or count is not None:
                 raise ValueError("组卷配置只能单独用于模拟考试")
