@@ -1,0 +1,300 @@
+"""Launch with: python desktop/app.py"""
+import json
+import tkinter as tk
+from pathlib import Path
+from tkinter import filedialog, messagebox, simpledialog, ttk
+from core import Store, TYPES, MODES, import_file, is_correct
+
+ROOT = Path(__file__).resolve().parent.parent
+DATA = Path.home() / ".quizflow"
+BG, INK, MUTED, ACCENT = "#f3f6fb", "#182943", "#596c85", "#315dc5"
+
+class App:
+    def __init__(self, root):
+        self.root = root
+        root.title("QuizFlow · 学习工作台")
+        root.geometry("900x680")
+        root.minsize(620, 520)
+        root.configure(bg=BG)
+        DATA.mkdir(exist_ok=True)
+        self.store = Store(DATA / "study.sqlite3")
+        style = ttk.Style(root)
+        style.theme_use("clam")
+        style.configure("TFrame", background=BG)
+        style.configure("TLabel", background=BG, foreground=INK, font=("Microsoft YaHei UI", 11))
+        style.configure("TButton", font=("Microsoft YaHei UI", 10), padding=9)
+        style.configure("Accent.TButton", background=ACCENT, foreground="white")
+        style.map("Accent.TButton", background=[("active", "#254ba6")])
+        style.configure("TRadiobutton", background=BG, foreground=INK, font=("Microsoft YaHei UI", 11))
+        style.configure("TCheckbutton", background=BG, foreground=INK, font=("Microsoft YaHei UI", 11))
+        self.bank = None
+        self.sid = None
+        self.page = ttk.Frame(root, padding=24)
+        self.page.pack(fill="both", expand=True)
+        root.protocol("WM_DELETE_WINDOW", self.close)
+        self.home()
+
+    def clear(self):
+        for w in self.page.winfo_children():
+            w.destroy()
+
+    def heading(self, title, subtitle=""):
+        ttk.Label(self.page, text=title, font=("Microsoft YaHei UI", 23, "bold")).pack(anchor="w")
+        if subtitle:
+            ttk.Label(self.page, text=subtitle, foreground=MUTED, wraplength=760).pack(anchor="w", pady=(4,16))
+
+    def btn(self, parent, label, command, primary=False):
+        return ttk.Button(parent, text=label, command=command,
+                          style="Accent.TButton" if primary else "TButton")
+
+    def home(self):
+        self.sid = None
+        self.clear()
+        self.heading("QuizFlow  /  学习工作台", "按学科管理题库 · 自由练习 · 模拟考试 · 错题复盘")
+        top = ttk.Frame(self.page)
+        top.pack(fill="x", pady=(0,10))
+        self.btn(top,"导入文件",self.choose_import,True).pack(side="left",padx=(0,8))
+        self.btn(top,"加载原项目示例",self.sample).pack(side="left")
+        ttk.Label(self.page,text="我的题库",font=("Microsoft YaHei UI",14,"bold")).pack(anchor="w",pady=(8,4))
+        banks = self.store.banks()
+        self.rows = {str(b["id"]):b for b in banks}
+        tree = self.tree(("name","n","wrong"),("题库名称","题目数量","待复习错题"),(320,100,120),height=6)
+        for b in banks:
+            tree.insert("", "end", iid=str(b["id"]),values=(b["name"],b["n"],len(self.store.wrong(b["id"]))))
+        def select(event=None):
+            ids = tree.selection()
+            self.bank = int(ids[0]) if ids else None
+            if self.bank is not None:
+                update_summary()
+        tree.bind("<<TreeviewSelect>>",select)
+        ttk.Label(self.page,text="选择练习方式",font=("Microsoft YaHei UI",14,"bold")).pack(anchor="w",pady=(16,4))
+        modes = ttk.Frame(self.page)
+        modes.pack(fill="x")
+        for mode in MODES:
+            self.btn(modes,mode,lambda m=mode:self.start(m),mode==MODES[0]).pack(side="left",padx=(0,6))
+        extra = ttk.Frame(self.page)
+        extra.pack(fill="x",pady=12)
+        self.btn(extra,"继续未完成练习",self.resume).pack(side="left",padx=(0,6))
+        self.btn(extra,"学习记录与知识点",self.stats).pack(side="left")
+        summary = ttk.Label(self.page,text="",foreground=MUTED,wraplength=750)
+        summary.pack(anchor="w")
+        def update_summary():
+            hist = self.store.history(self.bank)
+            pending = self.store.unfinished(self.bank)
+            summary.configure(text=f"已完成 {len(hist)} 次练习  ·  未完成 {len(pending)} 次  ·  本地自动保存")
+        if banks:
+            if str(self.bank) not in self.rows:
+                self.bank = banks[0]["id"]
+            tree.selection_set(str(self.bank))
+            update_summary()
+        else:
+            self.bank = None
+            summary.configure(text="还没有题库？点击导入文件，或加载原项目示例开始体验。")
+
+    def tree(self, columns, labels, widths, height):
+        frame = ttk.Frame(self.page)
+        frame.pack(fill="both",expand=True)
+        tree = ttk.Treeview(frame,columns=columns,show="headings",height=height,selectmode="browse")
+        for col,label,width in zip(columns,labels,widths):
+            tree.heading(col,text=label)
+            tree.column(col,width=width,anchor="w")
+        scroll = ttk.Scrollbar(frame,orient="vertical",command=tree.yview)
+        tree.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right",fill="y")
+        tree.pack(side="left",fill="both",expand=True)
+        return tree
+
+    def choose_import(self):
+        path = filedialog.askopenfilename(parent=self.root, title="选择题库文件",
+            filetypes=[("题库文件","*.txt *.csv *.xlsx *.docx *.pdf"),("全部文件","*.*")])
+        if path:
+            self.load(path,Path(path).stem)
+
+    def sample(self):
+        self.load(ROOT / "data" / "questions.txt","C语言示例题库")
+
+    def load(self,path,name):
+        try:
+            qs,warnings = import_file(path)
+            details = "\n".join(warnings[:8])
+            if len(warnings)>8:
+                details += f"\n另有 {len(warnings)-8} 条未识别记录"
+            if not qs:
+                messagebox.showwarning("没有有效题目","文件中没有可识别且带答案的题目。\n"+details)
+                return
+            types = " / ".join(f"{k} {sum(q['kind']==k for q in qs)}" for k in TYPES if any(q["kind"]==k for q in qs))
+            if not messagebox.askyesno("导入预览",f"识别到 {len(qs)} 道题：\n{types}\n"
+                    + (f"\n跳过 {len(warnings)} 条：\n{details}\n" if warnings else "")
+                    + "\n确认导入有效题目？"):
+                return
+            name = simpledialog.askstring("题库名称","输入新题库名称；同名则追加去重。",initialvalue=name,parent=self.root)
+            if name is None:
+                return
+            self.bank,n = self.store.add_bank(name,qs)
+            messagebox.showinfo("导入完成",f"新增 {n} 道题，重复题自动跳过。")
+            self.home()
+        except Exception as e:
+            messagebox.showerror("导入失败",str(e))
+
+    def need_bank(self):
+        if self.bank is None:
+            messagebox.showinfo("提示","请先导入并选择一个题库。")
+            return False
+        return True
+
+    def start(self,mode):
+        if not self.need_bank():
+            return
+        rows = self.store.wrong(self.bank) if mode==MODES[3] else self.store.questions(self.bank)
+        if not rows:
+            messagebox.showinfo("提示","当前没有可练习的题目。")
+            return
+        try:
+            quotas = None
+            count = None
+            if mode==MODES[2] and messagebox.askyesno("组卷方式","是否按题型自定义题量？\n选否将随机抽取指定数量的题。"):
+                quotas = {}
+                for k in TYPES:
+                    available = sum(q["kind"]==k for q in rows)
+                    if available:
+                        n = simpledialog.askinteger("题型配额",f"{k}（最多 {available} 题）",minvalue=0,maxvalue=available,initialvalue=available,parent=self.root)
+                        if n is None:
+                            return
+                        quotas[k] = n
+            else:
+                count = simpledialog.askinteger("练习题量",f"共 {len(rows)} 道可用题目",minvalue=1,maxvalue=len(rows),initialvalue=len(rows),parent=self.root)
+                if count is None:
+                    return
+            self.sid = self.store.start(self.bank,mode,count,quotas)
+            self.show_question()
+        except ValueError as e:
+            messagebox.showwarning("无法开始",str(e))
+
+    def resume(self):
+        if not self.need_bank():
+            return
+        rows = self.store.unfinished(self.bank)
+        if not rows:
+            messagebox.showinfo("提示","没有未完成的练习。")
+            return
+        descriptions = "\n".join(f"{r['id']}：{r['mode']} · {r['pos']}/{len(json.loads(r['qids']))}" for r in rows[:15])
+        selected = simpledialog.askinteger("继续练习","输入练习编号：\n"+descriptions,initialvalue=rows[0]["id"],parent=self.root)
+        if selected is None:
+            return
+        if selected not in [r["id"] for r in rows]:
+            messagebox.showerror("提示","该编号不属于当前题库的未完成练习。")
+            return
+        self.sid = selected
+        self.show_question()
+
+    def show_question(self):
+        s = self.store.session(self.sid)
+        qids = json.loads(s["qids"])
+        pos = s["pos"]
+        if pos >= len(qids):
+            self.finish()
+            return
+        q = self.store.get_question(qids[pos])
+        self.clear()
+        self.heading(s["mode"],f"第 {pos+1} / {len(qids)} 题   ·   {q['kind']}   ·   {q['topic']}")
+        ttk.Progressbar(self.page,maximum=len(qids),value=pos).pack(fill="x",pady=(0,12))
+        bottom = ttk.Frame(self.page)
+        bottom.pack(side="bottom",fill="x",pady=(12,0))
+        self.btn(bottom,"保存进度并返回",self.home).pack(side="left")
+        wrap = max(420,self.root.winfo_width()-95)
+        # Long stems and answer options stay scrollable on small screens.
+        outer = ttk.Frame(self.page)
+        outer.pack(fill="both",expand=True)
+        canvas = tk.Canvas(outer,bg=BG,highlightthickness=0)
+        scrollbar = ttk.Scrollbar(outer,orient="vertical",command=canvas.yview)
+        canvas.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side="right",fill="y")
+        canvas.pack(side="left",fill="both",expand=True)
+        body = ttk.Frame(canvas)
+        window = canvas.create_window(0,0,window=body,anchor="nw")
+        body.bind("<Configure>",lambda e:canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.bind("<Configure>",lambda e:canvas.itemconfigure(window,width=e.width))
+        ttk.Label(body,text=q["stem"],font=("Microsoft YaHei UI",15,"bold"),wraplength=wrap,justify="left").pack(anchor="w",pady=(8,20))
+        options = json.loads(q["options"])
+        if q["kind"] in TYPES[3:]:
+            answer = tk.Text(body,height=8,wrap="word",font=("Microsoft YaHei UI",12))
+            answer.pack(fill="x",pady=8)
+            get = lambda:answer.get("1.0","end-1c").strip()
+        elif q["kind"]==TYPES[1]:
+            variables = {k:tk.BooleanVar() for k in options}
+            for k,v in options.items():
+                ttk.Checkbutton(body,text=f"{k}. {v}",variable=variables[k]).pack(anchor="w",pady=5)
+            get = lambda:"".join(k for k in variables if variables[k].get())
+        else:
+            var = tk.StringVar()
+            for k,v in options.items():
+                ttk.Radiobutton(body,text=f"{k}. {v}",value=k,variable=var).pack(anchor="w",pady=6)
+            get = var.get
+        def submit():
+            response = get()
+            if not response:
+                messagebox.showinfo("提示","请先作答。")
+                return
+            self.store.save(self.sid,pos,response)
+            if s["mode"]!=MODES[2] and q["kind"] not in TYPES[3:]:
+                messagebox.showinfo("答题反馈",("回答正确！" if is_correct(q,response) else "回答错误。")
+                    +f"\n正确答案：{q['answer']}\n{q['explanation']}")
+            self.show_question()
+        self.btn(bottom,"提交本题 / 下一题",submit,True).pack(side="right")
+
+    def finish(self):
+        sid = self.sid
+        s = self.store.session(sid)
+        responses = json.loads(s["responses"])
+        subjective = {}
+        for qid in json.loads(s["qids"]):
+            q = self.store.get_question(qid)
+            if q["kind"] in TYPES[3:]:
+                choice = messagebox.askyesnocancel("主观题自评",
+                    f"{q['stem']}\n\n你的答案：{responses[str(qid)]}\n\n参考答案：{q['answer']}\n{q['explanation']}\n\n是否答对？选择取消可稍后继续自评。")
+                if choice is None:
+                    self.home()
+                    return
+                subjective[qid] = choice
+        score,total = self.store.finish(sid,subjective)
+        self.review(sid,score,total)
+
+    def review(self,sid,score,total):
+        self.clear()
+        self.heading(f"本次练习：{score} / {total}",f"正确率 {score/total:.0%} · 已保存到当前题库 · 主观题按自评统计")
+        box = tk.Text(self.page,wrap="word",font=("Microsoft YaHei UI",11),padx=12,pady=12)
+        box.pack(fill="both",expand=True)
+        for i,a in enumerate(self.store.db.execute("SELECT a.*,q.stem,q.answer,q.options,q.explanation FROM attempts a JOIN questions q ON q.id=a.question WHERE a.session=? ORDER BY a.id",(sid,)),1):
+            opts = "\n".join(f"{k}. {v}" for k,v in json.loads(a["options"]).items())
+            box.insert("end",f"{i}. {'正确' if a['correct'] else '错误'} · {a['stem']}\n{opts}\n你的答案：{a['response']}\n参考答案：{a['answer']}\n{a['explanation']}\n\n")
+        box.configure(state="disabled")
+        self.btn(self.page,"返回学习工作台",self.home,True).pack(anchor="e",pady=12)
+
+    def stats(self):
+        if not self.need_bank():
+            return
+        self.clear()
+        history = self.store.history(self.bank)
+        self.heading("学习记录与薄弱知识点",f"累计完成 {len(history)} 次 · 当前待重做 {len(self.store.wrong(self.bank))} 题")
+        ttk.Label(self.page,text="历史练习（双击查看答题详情）").pack(anchor="w")
+        tree = self.tree(("mode","score","time"),("模式","得分","完成时间（UTC）"),(180,100,250),height=5)
+        for row in history:
+            tree.insert("","end",iid=str(row["id"]),values=(row["mode"],f"{row['score']}/{row['total']}",row["finished"]))
+        def open_review(event):
+            ids = tree.selection()
+            if ids:
+                row = next(r for r in history if str(r["id"])==ids[0])
+                self.review(row["id"],row["score"],row["total"])
+        tree.bind("<Double-1>",open_review)
+        ttk.Label(self.page,text="按错误率排序的知识点",font=("Microsoft YaHei UI",14,"bold")).pack(anchor="w",pady=(16,5))
+        tree2 = self.tree(("topic","total","wrong","rate"),("知识点","作答次数","错误次数","错误率"),(250,90,90,90),height=5)
+        for r in self.store.topics(self.bank):
+            tree2.insert("","end",values=(r["topic"],r["total"],r["mistakes"],f"{r['mistakes']/r['total']:.0%}"))
+        self.btn(self.page,"返回学习工作台",self.home,True).pack(anchor="e",pady=10)
+
+    def close(self):
+        self.store.db.close()
+        self.root.destroy()
+
+if __name__ == "__main__":
+    App(tk.Tk()).root.mainloop()
