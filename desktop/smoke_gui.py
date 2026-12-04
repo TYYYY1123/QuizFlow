@@ -54,7 +54,32 @@ def run():
                 root.update()
                 assert ui.store.session(sid)["done"]==1
                 assert ui.store.history(bank)[0]["score"]==1
-                print("Tk GUI smoke test passed")
+                import garden
+                from garden_ui import garden_page
+                assert garden.wallet(ui.store.db)==(1,1)
+                with ui.store.db:
+                    ui.store.db.execute("UPDATE garden_wallet SET sun=3,water=3 WHERE id=1")
+                pid=garden.plant(ui.store.db,"daisy")
+                garden_page(ui)
+                root.update()
+                button(ui,"浇水 · 1 露水").invoke()
+                root.update()
+                assert garden.plants(ui.store.db)[0]["growth"]==1
+                button(ui,"返回学习首页").invoke()
+                root.update()
+                from garden_ui import celebrate
+                def dismiss():
+                    for w in root.winfo_children():
+                        if isinstance(w,tk.Toplevel):
+                            for child in widgets(w):
+                                if isinstance(child,ttk.Button) and child.cget("text")=="继续学习":
+                                    child.invoke()
+                                    return
+                    root.after(50,dismiss)
+                root.after(150,dismiss)
+                celebrate(root,"A","测试解析")
+                root.update()
+                print("Tk GUI and garden smoke test passed")
             finally:
                 ui.close()
 
