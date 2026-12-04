@@ -7,6 +7,7 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 from core import Store, TYPES, MODES, import_file, is_correct
 from editor import preview, edit_one
 from study_tools import read_notes, generate_from_notes, load_blueprint
+from revision import revision_items, overview, export_report
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = Path.home() / ".quizflow"
@@ -80,7 +81,7 @@ class App:
         ttk.Label(self.page,text="选择练习方式",font=("Microsoft YaHei UI",14,"bold")).pack(anchor="w",pady=(16,4))
         modes = ttk.Frame(self.page)
         modes.pack(fill="x")
-        for mode in MODES:
+        for mode in MODES[:4]:
             self.btn(modes,mode,lambda m=mode:self.start(m),mode==MODES[0]).pack(side="left",padx=(0,6))
         extra = ttk.Frame(self.page)
         extra.pack(fill="x",pady=12)
@@ -88,6 +89,9 @@ class App:
         self.btn(extra,"学习记录与知识点",self.stats).pack(side="left",padx=(0,6))
         self.btn(extra,"管理题目",self.manage).pack(side="left",padx=(0,6))
         self.btn(extra,"按组卷配置考试",self.blueprint).pack(side="left")
+        revision = ttk.Frame(self.page)
+        revision.pack(fill="x",pady=(0,8))
+        self.btn(revision,"今日推荐复习",self.revision,True).pack(side="left")
         summary = ttk.Label(self.page,text="",foreground=MUTED,wraplength=750)
         summary.pack(anchor="w")
         def update_summary():
@@ -441,12 +445,70 @@ class App:
         box.configure(state="disabled")
         self.btn(self.page,"返回学习工作台",self.home,True).pack(anchor="e",pady=12)
 
+    def revision(self):
+        if not self.need_bank():
+            return
+        self.clear()
+        items = revision_items(self.store,self.bank)
+        metrics = overview(self.store,self.bank)
+        self.heading("今日复习计划",f"建议复习 {metrics['due']} 题 · 最近答错 {metrics['wrong']} 题 · 已练习 {metrics['attempted']}/{metrics['total']} 题")
+        ttk.Label(self.page,text="优先复习错题，其次到期题和新题；连续答对后逐步延长复习间隔。",wraplength=740).pack(anchor="w",pady=(0,10))
+        tree = self.tree(("status","stem","streak","due"),("复习状态","题目","连对次数","下次复习（本地时间）"),(110,320,80,180),height=11)
+        for r in items:
+            due = r["due"].astimezone().strftime("%Y-%m-%d %H:%M") if r["due"] else "首次练习"
+            tree.insert("","end",values=(r["status"],r["stem"].replace("\n"," "),r["streak"],due))
+        bottom=ttk.Frame(self.page)
+        bottom.pack(fill="x",pady=10)
+        self.btn(bottom,"返回",self.home).pack(side="left")
+        self.btn(bottom,"导出学习报告",self.export).pack(side="left",padx=8)
+        def start_review():
+            if not metrics["due"]:
+                messagebox.showinfo("复习计划","当前没有到期或未练习的题目，可以稍后再来。")
+                return
+            n=simpledialog.askinteger("今日复习","选择本轮复习题量",minvalue=1,maxvalue=metrics["due"],initialvalue=min(20,metrics["due"]),parent=self.root)
+            if n is not None:
+                try:
+                    self.sid=self.store.start(self.bank,MODES[4],count=n)
+                    self.show_question()
+                except ValueError as e:
+                    messagebox.showinfo("复习计划",str(e))
+        self.btn(bottom,"开始推荐复习",start_review,True).pack(side="right")
+
+    def export(self):
+        path=filedialog.asksaveasfilename(parent=self.root,title="导出学习报告",defaultextension=".csv",
+            filetypes=[("CSV（Excel 可打开）","*.csv")],initialfile="QuizFlow学习报告.csv")
+        if path:
+            try:
+                export_report(self.store,self.bank,path)
+                messagebox.showinfo("已导出","学习报告已保存。")
+            except OSError as e:
+                messagebox.showerror("导出失败",str(e))
+
     def stats(self):
         if not self.need_bank():
             return
         self.clear()
         history = self.store.history(self.bank)
-        self.heading("学习记录与薄弱知识点",f"累计完成 {len(history)} 次 · 当前待重做 {len(self.store.wrong(self.bank))} 题")
+        m = overview(self.store,self.bank)
+        accuracy = f"{1-m['errors']/m['attempts']:.0%}" if m["attempts"] else "暂无"
+        self.heading("学习记录与薄弱知识点",f"累计完成 {len(history)} 次 · 总体正确率 {accuracy} · 覆盖 {m['attempted']}/{m['total']} 题 · 连对≥3次 {m['mastered']} 题")
+        if history:
+            recent = list(reversed(history[:8]))
+            chart = tk.Canvas(self.page,height=104,bg=BG,highlightthickness=0)
+            chart.pack(fill="x",pady=(0,8))
+            def draw(event):
+                chart.delete("all")
+                w=max(event.width,200)
+                chart.create_text(8,7,text="最近练习正确率",anchor="nw",fill=MUTED)
+                step=(w-24)/len(recent)
+                for i,r in enumerate(recent):
+                    pct=r["score"]/r["total"]
+                    x=12+i*step
+                    y=78-52*pct
+                    chart.create_rectangle(x+step*.2,y,x+step*.8,78,fill=ACCENT,outline="")
+                    chart.create_text(x+step*.5,max(24,y-8),text=f"{pct:.0%}",fill=INK)
+                    chart.create_text(x+step*.5,91,text=str(i+1),fill=MUTED)
+            chart.bind("<Configure>",draw)
         ttk.Label(self.page,text="历史练习（双击查看答题详情）").pack(anchor="w")
         tree = self.tree(("mode","score","time"),("模式","得分","完成时间（UTC）"),(180,100,250),height=5)
         for row in history:
@@ -461,7 +523,10 @@ class App:
         tree2 = self.tree(("topic","total","wrong","rate"),("知识点","作答次数","错误次数","错误率"),(250,90,90,90),height=5)
         for r in self.store.topics(self.bank):
             tree2.insert("","end",values=(r["topic"],r["total"],r["mistakes"],f"{r['mistakes']/r['total']:.0%}"))
-        self.btn(self.page,"返回学习工作台",self.home,True).pack(anchor="e",pady=10)
+        actions = ttk.Frame(self.page)
+        actions.pack(fill="x",pady=10)
+        self.btn(actions,"导出学习报告",self.export).pack(side="left")
+        self.btn(actions,"返回学习工作台",self.home,True).pack(side="right")
 
     def close(self):
         if self.exam_save is not None:
