@@ -1,0 +1,22 @@
+name: QuizFlow desktop tests
+on:
+  push:
+    branches: [main, 'feature/**']
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m compileall -q desktop
+      - run: python -m unittest discover -s desktop -p "test_*.py" -v
+      - name: Install virtual display and Tk
+        run: sudo apt-get update -qq && sudo apt-get install -y xvfb xauth tk-dev
+      - name: Exercise desktop UI in a virtual display
+        run: xvfb-run -a python desktop/smoke_gui.py
