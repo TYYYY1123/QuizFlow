@@ -1,0 +1,51 @@
+name: QuizFlow Windows package
+on:
+  push:
+    branches: ['feature/quizflow-desktop', main]
+    paths:
+      - 'desktop/**'
+      - 'data/questions.txt'
+      - '.github/workflows/windows-package.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: quizflow-windows-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          architecture: x64
+      - name: Install document and build dependencies
+        run: python -m pip install -r desktop/requirements.txt pyinstaller==6.11.1
+      - name: Run regression tests on Windows
+        run: python -m unittest discover -s desktop -p "test_*.py" -v
+      - name: Build portable executable
+        run: python -m PyInstaller --noconfirm --clean --onefile --windowed --name QuizFlow --add-data "data/questions.txt;data" desktop/app.py
+      - name: Verify packaged executable
+        shell: pwsh
+        run: |
+          $report = Join-Path $env:RUNNER_TEMP "quizflow-self-test.txt"
+          $p = Start-Process -FilePath "dist/QuizFlow.exe" -ArgumentList @("--self-test", ('"' + $report + '"')) -PassThru
+          if (-not $p.WaitForExit(120000)) {
+            $p.Kill()
+            throw "Executable self-test timed out"
+          }
+          if (-not (Test-Path $report)) { throw "No executable self-test report" }
+          $result = Get-Content $report -Raw
+          if ($p.ExitCode -ne 0 -or $result.Trim() -ne "OK") { throw $result }
+          Get-FileHash dist/QuizFlow.exe -Algorithm SHA256 | Format-List | Out-File -Encoding utf8 dist/SHA256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: QuizFlow-Windows-x64
+          path: |
+            dist/QuizFlow.exe
+            dist/SHA256.txt
+          retention-days: 30
+          if-no-files-found: error
