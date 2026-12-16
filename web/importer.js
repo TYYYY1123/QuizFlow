@@ -98,10 +98,35 @@ async function office(file){
       const v=tags(c,"v")[0]?.textContent||"";values[idx-1]=c.getAttribute("t")==="s"?shared[Number(v)]||"":c.getAttribute("t")==="inlineStr"?texts(c):v;}
     return values;});const part=tabular(matrix);rows.push(...part.rows);warnings.push(...part.warnings.map(w=>s+": "+w));}return {rows,warnings};
 }
+async function pdf(file){
+  if(location.protocol==="file:")throw Error("PDF 需要完整网页包通过 HTTP/HTTPS 打开；单 HTML 可先粘贴 PDF 文字。");
+  const base=new URL("vendor/pdf/",document.baseURI);
+  let lib;try{lib=await import(new URL("pdf.mjs",base).href)}catch(e){throw Error("PDF 组件未加载，请使用完整网页包或在线版。")}
+  lib.GlobalWorkerOptions.workerSrc=new URL("pdf.worker.mjs",base).href;
+  const task=lib.getDocument({data:new Uint8Array(await file.arrayBuffer()),isEvalSupported:false,cMapUrl:new URL("cmaps/",base).href,cMapPacked:true,standardFontDataUrl:new URL("standard_fonts/",base).href,wasmUrl:new URL("wasm/",base).href});
+  try{
+    const doc=await task.promise;if(doc.numPages>200)throw Error("请将 PDF 拆分为不超过200页的文件");
+    const pages=[];for(let n=1;n<=doc.numPages;n++){const page=await doc.getPage(n),content=await page.getTextContent();let line="",lastY=null,lines=[];
+      for(const item of content.items){if(typeof item.str!=="string")continue;const y=item.transform?.[5];if(lastY!==null&&Number.isFinite(y)&&Math.abs(y-lastY)>4&&line.trim()){lines.push(line.trim());line=""}line+=item.str+(item.hasEOL?"":" ");lastY=y??lastY;if(item.hasEOL){lines.push(line.trim());line="";lastY=null}}
+      if(line.trim())lines.push(line.trim());pages.push(lines.join("\n"));page.cleanup();
+    }
+    const text=pages.join("\n\n");if(!text.trim())throw Error("PDF 无文字层，扫描件请将页面保存为图片再 OCR。");return {text};
+  }finally{await task.destroy()}
+}
+async function ocr(file){
+  if(location.protocol==="file:")throw Error("图片 OCR 需要完整网页包通过 HTTP/HTTPS 打开。");
+  if(!confirm("图片将在本机浏览器识别；首次需联网下载中英文字识别模型，不会把图片上传。识别结果必须人工核对。继续？"))throw Error("已取消图片识别");
+  if(!globalThis.Tesseract){await new Promise((resolve,reject)=>{const s=document.createElement("script");s.src=new URL("vendor/ocr/tesseract.min.js",document.baseURI).href;s.onload=resolve;s.onerror=()=>reject(Error("OCR 组件未加载，请使用完整网页包"));document.head.append(s)})}
+  const base=new URL("vendor/ocr/",document.baseURI);
+  const worker=await Tesseract.createWorker(["chi_sim","eng"],1,{workerPath:new URL("worker.min.js",base).href,corePath:new URL("core/",base).href});
+  try{const result=await worker.recognize(file);if(!result.data.text.trim())throw Error("未识别到文字，请换更清晰的图片");return {text:result.data.text}}finally{await worker.terminate()}
+}
 async function read(file){
  if(file.size>20_000_000)throw Error("单份资料最大20MB");
  const ext=file.name.toLowerCase().split(".").pop();
  if(["docx","pptx","xlsx"].includes(ext))return office(file);
+ if(ext==="pdf")return pdf(file);
+ if(["png","jpg","jpeg"].includes(ext))return ocr(file);
  if(ext==="csv")return tabular(csv(await file.text()));
  if(ext==="json"){const data=JSON.parse((await file.text()).replace(/^\uFEFF/,""));const rows=Array.isArray(data)?data:data.questions;if(!Array.isArray(rows))throw Error("JSON 必须包含题目数组");return {rows,warnings:[],name:data.name};}
  if(ext==="txt"||ext==="md")return {text:await file.text()};
