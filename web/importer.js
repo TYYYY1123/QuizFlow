@@ -11,7 +11,7 @@ function parse(text){
     current=null;
   };
   for(const raw of text.replace(/^\uFEFF/,"").split(/\r?\n/)){
-    let line=raw.trim();if(!line){if(current?.answer&&field!=="answer"&&field!=="explanation")flush();continue}
+    let line=raw.trim();if(!line){if(current?.answer)flush();continue}
     const heading=line.replace(/^[一二三四五六七八九十\d]+[、.．]\s*/,"").replace(/[：:]$/,"");
     if(kinds.includes(heading)||Object.hasOwn(aliases,heading)){flush();section=aliases[heading]||heading;continue}
     const num=line.match(/^(?:第\s*\d+\s*题[：:.、]?|\d+[.．、)）])\s*(.+)$/);
@@ -103,7 +103,7 @@ async function read(file){
  const ext=file.name.toLowerCase().split(".").pop();
  if(["docx","pptx","xlsx"].includes(ext))return office(file);
  if(ext==="csv")return tabular(csv(await file.text()));
- if(ext==="json"){const data=JSON.parse(await file.text());const rows=Array.isArray(data)?data:data.questions;if(!Array.isArray(rows))throw Error("JSON 必须包含题目数组");return {rows,warnings:[],name:data.name};}
+ if(ext==="json"){const data=JSON.parse((await file.text()).replace(/^\uFEFF/,""));const rows=Array.isArray(data)?data:data.questions;if(!Array.isArray(rows))throw Error("JSON 必须包含题目数组");return {rows,warnings:[],name:data.name};}
  if(ext==="txt"||ext==="md")return {text:await file.text()};
  throw Error("当前离线版不支持此格式。PDF 或图片请先复制/识别为文字，再粘贴导入。");
 }
