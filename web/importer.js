@@ -44,7 +44,7 @@ function matchKey(q,value){
 function parse(text){
   const lines=text.replace(/^\uFEFF/,"").split(/\r?\n/);
   const {body,key,error}=finalKey(lines);
-  const pending=[],rows=[],warnings=error?[error]:[];let current=null,section="",field="stem";
+  const pending=[],rows=[],drafts=[],warnings=error?[error]:[];let current=null,section="",field="stem";
   const flush=()=>{if(current)pending.push(current);current=null;};
   for(const raw of body){
     let line=raw.trim();if(!line){if(current?.answer)flush();continue}
@@ -76,12 +76,12 @@ function parse(text){
         else if(q.answer.toUpperCase().replace(/[\s,，、/]/g,"")!==candidate)warnings.push("题号 "+number+" 的题后答案和文末答案不同，暂保留题后答案，请核对。");
       }
     }
-    if(!q.answer.trim()){warnings.push("无明确答案，未导入："+q.stem.slice(0,80));continue;}
+    if(!q.answer.trim()){if(number||Object.keys(q.options).length)drafts.push({...q,kind:q.kind||(Object.keys(q.options).length?"单选题":"简答题")});else warnings.push("未识别为题目："+q.stem.slice(0,80));continue;}
     if(!q.kind)q.kind=Object.keys(q.options).length?(q.answer.replace(/[\s,，、]/g,"").length>1?"多选题":"单选题"):/^(正确|错误|对|错|√|×|true|false)$/i.test(q.answer.trim())?"判断题":"简答题";
     rows.push(q);
   }
   for(const n of key.keys())if(!seen.has(n))warnings.push("文末答案 "+n+" 没有找到对应题号。");
-  return {rows,warnings};
+  return {rows,drafts,warnings};
 }
 function definitions(text){const rows=[],warnings=[];let topic="未分类";
  for(const raw of text.split(/\r?\n/)){const line=raw.trim();if(!line)continue;
@@ -97,15 +97,15 @@ function csv(text){
   if(quoted)throw Error("CSV 引号未闭合");if(row.length||cell){row.push(cell);matrix.push(row)}return matrix;
 }
 function tabular(matrix){const header=matrix.shift()?.map(x=>String(x??"").replace(/^\uFEFF/,"").trim().toLowerCase())||[];
-  const rows=[],warnings=[];for(const [i,line] of matrix.entries()){
+  const rows=[],drafts=[],warnings=[];for(const [i,line] of matrix.entries()){
     const obj=Object.fromEntries(header.map((k,j)=>[k,String(line[j]??"").trim()]));
     const get=(...ks)=>ks.map(k=>obj[k]).find(Boolean)||"";
     const stem=get("题干","题目","question","stem"),answer=get("答案","参考答案","answer");
-    if(!stem||!answer){if(line.some(Boolean))warnings.push("第"+(i+2)+"行缺少题干或答案");continue}
+    if(!stem){if(line.some(Boolean))warnings.push("第"+(i+2)+"行缺少题干");continue}
     const options={};for(const k of "ABCDEFGH"){const v=get(k.toLowerCase(),"选项"+k.toLowerCase());if(v)options[k]=v}
     const kind=get("题型","type","kind");
-    rows.push({stem,answer,options,kind:aliases[kind]||kind||(Object.keys(options).length?(answer.replace(/[\s,，、]/g,"").length>1?"多选题":"单选题"):/^(正确|错误|对|错|√|×)$/i.test(answer)?"判断题":"简答题"),topic:get("知识点","topic")||"未分类",explanation:get("解析","explanation"),source:"imported"});
-  }return {rows,warnings};
+    (answer?rows:drafts).push({stem,answer,options,kind:aliases[kind]||kind||(Object.keys(options).length?(answer.replace(/[\s,，、]/g,"").length>1?"多选题":"单选题"):/^(正确|错误|对|错|√|×)$/i.test(answer)?"判断题":"简答题"),topic:get("知识点","topic")||"未分类",explanation:get("解析","explanation"),source:"imported"});
+  }return {rows,drafts,warnings};
 }
 // Minimal bounded ZIP reader for modern Office Open XML. Supports store/deflate only.
 async function unzip(buffer){

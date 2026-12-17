@@ -27,7 +27,7 @@ const {objective,examSelection,backupCheck,statsFor,due,courseWallet,migrate}=re
 const importer=require("./importer.js");
 assert.equal(objective(normalize({stem:"填空",kind:"填空题",answer:"SQLite||sqlite3"})," sqlite3 "),true);
 const parsed=importer.parse("单选题\n1. 数据库是什么？\nA. 数据集合\nB. 花\n答案：A\n知识点：数据库\n\n2. 无答案题\nA.甲\nB.乙");
-assert.equal(parsed.rows.length,1);assert.equal(parsed.warnings.length,1);
+assert.equal(parsed.rows.length,1);assert.equal(parsed.drafts.length,1);assert.equal(parsed.drafts[0].stem,"无答案题");
 assert.equal(parsed.rows[0].source,"imported");
 assert.equal(importer.definitions("主键：唯一标识一条记录").rows[0].source,"derived");
 assert.equal(importer.tabular(importer.csv('题目,A,B,答案,题型\n"题目,一",甲,乙,A,单选题')).rows[0].stem,"题目,一");
@@ -58,7 +58,9 @@ const bankText=[
 const keyed=parse303(bankText);
 assert.deepEqual(keyed.rows.map(x=>x.answer),["A","B","√","AC"]);
 assert.deepEqual(keyed.rows.map(x=>normalize(x).source),Array(4).fill("imported"));
-assert.match(keyed.warnings.join(" "),/没有给答案/);
+assert.equal(keyed.drafts.length,1);
+assert.match(keyed.drafts[0].stem,/没有给答案/);
+assert.equal(keyed.drafts[0].answer,"");
 const q1="1. 哪个？\nA. 甲\nB. 乙";
 const q2="2. 另一个？\nA. 丙\nB. 丁";
 let parsed=parse303(q1+"\n答案：B\n"+q2+"\n参考答案\n1.A 2.C");
@@ -77,4 +79,17 @@ assert.equal(parse303(q1+"\n1.A").rows.length,0);
 assert.equal(parse303("判断题\n1. 是否正确？\nA. 错误\nB. 正确\n答案表\n1. √").rows[0].answer,"B");
 assert.equal(parse303("简答题\n1. 说明原因\n答案表\n1.A").rows.length,0);
 console.log("303 final answer key regression tests passed");
+}
+
+{
+ const {parse,tabular}=require("./importer.js");
+ const blank=parse("单选题\n1. 测试？\nA. 甲\nB. 乙");
+ assert.equal(blank.rows.length,0);
+ assert.equal(blank.drafts[0].options.B,"乙");
+ assert.throws(()=>normalize(blank.drafts[0]),/答案不能为空/);
+ const csv=tabular([["题目","A","B","答案"],["第一题","甲","乙",""],["第二题","甲","乙","B"]]);
+ assert.equal(csv.drafts.length,1);
+ assert.equal(csv.rows.length,1);
+ assert.equal(normalize({...csv.drafts[0],answer:"A",answerSource:"user-confirmed"}).answerSource,"user-confirmed");
+ console.log("303 missing-answer review regressions passed");
 }
