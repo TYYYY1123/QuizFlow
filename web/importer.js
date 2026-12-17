@@ -3,20 +3,56 @@
 const Import303=(()=>{
 const kinds=["单选题","多选题","判断题","简答题","案例分析题","填空题","名词解释","计算题","编程题"];
 const aliases={"单项选择题":"单选题","多项选择题":"多选题","名词解释题":"名词解释","程序设计题":"编程题","选择题":"单选题"};
+// Accept only a labelled final key, with explicit numbers and closed-form answers.
+function finalKey(lines){
+  const titles=/^(?:参考答案|正确答案|答案|参考答案汇总|答案汇总|答案一览|答案表|参考答案表)\s*[:：]?\s*$/;
+  const i=lines.findLastIndex(l=>titles.test(l.trim()));
+  if(i<0)return {body:lines,key:new Map(),error:""};
+  const body=lines.slice(0,i),key=new Map(),ambiguous=new Set();
+  const clean=lines.slice(i+1).join(" ").normalize("NFKC").trim();
+  if(!/^(?:第\s*\d+\s*题|\d+\s*[.:、)=])/.test(clean))return {body:lines,key:new Map(),error:""};
+  const item=/\s*(?:[,、;|]\s*)*(?:第\s*(\d+)\s*题\s*(?:[.:、)=]\s*)?|(\d+)\s*[.:、)=]\s*)([A-H](?:[、,\/]*[A-H])*|正确|错误|对|错|√|×|✓|✗|true|false)(?=\s|[,、;|]|$)/iy;
+  let p=0;
+  while(p<clean.length){
+    if(/^[\s,、;|]+$/.test(clean.slice(p)))break;
+    item.lastIndex=p;const m=item.exec(clean);
+    if(!m)return {body,key:new Map(),error:"文末答案表格式不明确，未自动配对。请使用「1.A  2.C」或逐行填写，并在校对区核对。"};
+    p=item.lastIndex;
+    const n=String(Number(m[1]||m[2])), value=m[3].toUpperCase().replace(/[、,\/]/g,"");
+    if(key.has(n))ambiguous.add(n);
+    key.set(n,value);
+  }
+  for(const n of ambiguous)key.delete(n);
+  return {body,key,error:ambiguous.size?"文末答案表有重复题号，未使用这些答案："+[...ambiguous].join("、"):""};
+}
+function matchKey(q,value){
+  const letters=Object.keys(q.options);
+  if(q.kind==="判断题"){
+    if(/^(正确|错误|对|错|√|×|✓|✗|TRUE|FALSE)$/.test(value)){
+      if(!letters.length)return value==="✓"?"√":value==="✗"?"×":value;
+      const positive=/^(正确|对|√|✓|TRUE)$/i, negative=/^(错误|错|×|✗|FALSE)$/i;
+      const pattern=positive.test(value)?positive:negative;
+      const matches=letters.filter(letter=>pattern.test(q.options[letter].trim()));
+      return matches.length===1?matches[0]:"";
+    }
+    return /^[AB]$/.test(value)&&(!letters.length||letters.includes(value))?value:"";
+  }
+  if(q.kind&&!["单选题","多选题"].includes(q.kind))return "";
+  if(!letters.length||!/^[A-H]+$/.test(value)||new Set(value).size!==value.length||![...value].every(k=>letters.includes(k)))return "";
+  return q.kind==="单选题"&&value.length!==1?"":value;
+}
 function parse(text){
-  const rows=[],warnings=[];let current=null,section="",field="stem";
-  const flush=()=>{if(!current)return;
-    if(!current.answer.trim())warnings.push("无明确答案，未导入："+current.stem.slice(0,80));
-    else{const q=current;if(!q.kind)q.kind=Object.keys(q.options).length?(q.answer.replace(/[\s,，、]/g,"").length>1?"多选题":"单选题"):/^(正确|错误|对|错|√|×|true|false)$/i.test(q.answer.trim())?"判断题":"简答题";rows.push(q)}
-    current=null;
-  };
-  for(const raw of text.replace(/^\uFEFF/,"").split(/\r?\n/)){
+  const lines=text.replace(/^\uFEFF/,"").split(/\r?\n/);
+  const {body,key,error}=finalKey(lines);
+  const pending=[],rows=[],warnings=error?[error]:[];let current=null,section="",field="stem";
+  const flush=()=>{if(current)pending.push(current);current=null;};
+  for(const raw of body){
     let line=raw.trim();if(!line){if(current?.answer)flush();continue}
     const heading=line.replace(/^[一二三四五六七八九十\d]+[、.．]\s*/,"").replace(/[：:]$/,"");
     if(kinds.includes(heading)||Object.hasOwn(aliases,heading)){flush();section=aliases[heading]||heading;continue}
-    const num=line.match(/^(?:第\s*\d+\s*题[：:.、]?|\d+[.．、)）])\s*(.+)$/);
-    if(num){flush();line=num[1]}
-    if(!current){current={stem:line,options:{},answer:"",kind:section,topic:"未分类",explanation:"",source:"imported"};field="stem";continue}
+    const num=line.match(/^(?:第\s*(\d+)\s*题[：:.、]?|(\d+)[.．、)）])\s*(.+)$/);
+    if(num){flush();line=num[3]}
+    if(!current){current={stem:line,options:{},answer:"",kind:section,topic:"未分类",explanation:"",source:"imported",number:num?String(Number(num[1]||num[2])):null};field="stem";continue}
     const label=line.match(/^(参考答案|正确答案|答案|解析|知识点|题型)\s*[:：]\s*(.*)$/);
     const opt=line.match(/^([A-Ha-h])[.．、:：)）]\s*(.+)$/);
     if(label){field=({"参考答案":"answer","正确答案":"answer","答案":"answer","解析":"explanation","知识点":"topic","题型":"kind"})[label[1]];current[field]=label[2];if(field==="kind")current.kind=aliases[current.kind]||current.kind;}
@@ -25,7 +61,27 @@ function parse(text){
     else if(field.startsWith("option:"))current.options[field.slice(-1)]+="\n"+line;
     else if(["stem","answer","explanation"].includes(field))current[field]+="\n"+line;
     else warnings.push("未识别："+line.slice(0,80));
-  }flush();return {rows,warnings};
+  }
+  flush();
+  const counts=new Map(),seen=new Set();
+  for(const q of pending)if(q.number)counts.set(q.number,(counts.get(q.number)||0)+1);
+  for(const {number,...q} of pending){
+    if(key.has(number)){
+      seen.add(number);
+      if(counts.get(number)!==1){if(!q.answer.trim())warnings.push("题号 "+number+" 在正文重复，未使用文末答案。");}
+      else{
+        const candidate=matchKey(q,key.get(number));
+        if(!candidate)warnings.push("题号 "+number+" 的文末答案与题型或选项不符，已跳过该答案。");
+        else if(!q.answer.trim())q.answer=candidate;
+        else if(q.answer.toUpperCase().replace(/[\s,，、/]/g,"")!==candidate)warnings.push("题号 "+number+" 的题后答案和文末答案不同，暂保留题后答案，请核对。");
+      }
+    }
+    if(!q.answer.trim()){warnings.push("无明确答案，未导入："+q.stem.slice(0,80));continue;}
+    if(!q.kind)q.kind=Object.keys(q.options).length?(q.answer.replace(/[\s,，、]/g,"").length>1?"多选题":"单选题"):/^(正确|错误|对|错|√|×|true|false)$/i.test(q.answer.trim())?"判断题":"简答题";
+    rows.push(q);
+  }
+  for(const n of key.keys())if(!seen.has(n))warnings.push("文末答案 "+n+" 没有找到对应题号。");
+  return {rows,warnings};
 }
 function definitions(text){const rows=[],warnings=[];let topic="未分类";
  for(const raw of text.split(/\r?\n/)){const line=raw.trim();if(!line)continue;

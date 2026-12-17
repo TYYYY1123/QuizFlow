@@ -44,3 +44,37 @@ assert.equal(statsFor(weighted,weighted.banks[0]).reduce((a,b)=>a+b.total,0),3);
 assert.equal(backupCheck(JSON.parse(JSON.stringify(weighted))).history.length,1);
 assert.throws(()=>backupCheck({banks:[]}));
 console.log("303 extended regression tests passed");
+
+{
+// Labelled, numbered final keys must never invent or silently replace answers.
+const {parse:parse303}=require("./importer.js");
+const bankText=[
+ "单选题","1. 关系型数据库是哪项？","A. SQLite","B. 画图","2. 哪项是操作系统？","A. Word","B. Linux","C. Excel",
+ "判断题","3. HTML 是标记语言。",
+ "多选题","4. 哪些是浏览器？","A. Chrome","B. sqlite","C. Edge",
+ "5. 没有给答案","A. 甲","B. 乙",
+ "答案汇总：","１．Ａ ２．Ｂ","3. √；4. A、C"
+].join("\n");
+const keyed=parse303(bankText);
+assert.deepEqual(keyed.rows.map(x=>x.answer),["A","B","√","AC"]);
+assert.deepEqual(keyed.rows.map(x=>normalize(x).source),Array(4).fill("imported"));
+assert.match(keyed.warnings.join(" "),/没有给答案/);
+const q1="1. 哪个？\nA. 甲\nB. 乙";
+const q2="2. 另一个？\nA. 丙\nB. 丁";
+let parsed=parse303(q1+"\n答案：B\n"+q2+"\n参考答案\n1.A 2.C");
+assert.deepEqual(parsed.rows.map(x=>x.answer),["B"]);
+assert.match(parsed.warnings.join(" "),/请核对/);
+parsed=parse303(q1+"\n"+q2+"\n答案表\n1.A 1.B 2.B 99.A");
+assert.deepEqual(parsed.rows.map(x=>x.answer),["B"]);
+assert.match(parsed.warnings.join(" "),/重复题号/);
+assert.match(parsed.warnings.join(" "),/99/);
+parsed=parse303(q1+"\n"+q1+"\n"+q2+"\n正确答案\n1.A 2.B");
+assert.deepEqual(parsed.rows.map(x=>x.answer),["B"]);
+assert.match(parsed.warnings.join(" "),/正文重复/);
+assert.equal(parse303(q1+"\n参考答案\n1.A 2.无法识别").rows.length,0);
+assert.equal(parse303(q1+"\n答案：A").rows[0].answer,"A");
+assert.equal(parse303(q1+"\n1.A").rows.length,0);
+assert.equal(parse303("判断题\n1. 是否正确？\nA. 错误\nB. 正确\n答案表\n1. √").rows[0].answer,"B");
+assert.equal(parse303("简答题\n1. 说明原因\n答案表\n1.A").rows.length,0);
+console.log("303 final answer key regression tests passed");
+}

@@ -39,7 +39,11 @@ B. 操作系统
 答案：main||main()
 ```
 
-CSV/XLSX 列名：题目、A、B、C、D、答案、题型、知识点、解析。结构化 JSON 可为题目数组或 {name,questions}，字段为 stem、kind、options、answer、topic、explanation、source、sourceName、evidence、keywords。source 使用 imported（资料原题）、derived（从明确术语定义派生）、ai（AI生成、非老师标准答案）、manual（手动题）或 sample（示例）。所有导入需用户校对；无明确答案的题目暂不自动入库，不编造老师答案。复杂表格、混排图文、Word 旧 .doc/PPT 旧 .ppt/Excel 旧 .xls、统一文末答案映射以及扫描 PDF 自动 OCR 尚未完整支持；图片 OCR 和 PDF 结果须核对，尤其中文公式与双栏文本。
+CSV/XLSX 列名：题目、A、B、C、D、答案、题型、知识点、解析。结构化 JSON 可为题目数组或 {name,questions}，字段为 stem、kind、options、answer、topic、explanation、source、sourceName、evidence、keywords。source 使用 imported（资料原题）、derived（从明确术语定义派生）、ai（AI生成、非老师标准答案）、manual（手动题）或 sample（示例）。所有导入需用户校对；无明确答案的题目暂不自动入库，不编造老师答案。复杂表格、混排图文、Word 旧 .doc/PPT 旧 .ppt/Excel 旧 .xls、分小节重复编号的答案表、主观题文末答案以及扫描 PDF 自动 OCR 尚未完整支持；图片 OCR 和 PDF 结果须核对，尤其中文公式与双栏文本。
+
+文末客观题答案示例：在题目之后另起一行写「参考答案」，再写 `1.A  2.B  3.√`（也可逐行列出；多选写 `AC`）。仅匹配唯一且有编号的题，冲突时保留题后原答案并提示校对；缺少明确答案的题不会自动保存。
+
+开发交接与下一步见 [303 进度记录](web/PROGRESS.md)。
 
 ## 开源项目评估（2026-12-16）
 
