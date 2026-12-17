@@ -93,3 +93,48 @@ console.log("303 final answer key regression tests passed");
  assert.equal(normalize({...csv.drafts[0],answer:"A",answerSource:"user-confirmed"}).answerSource,"user-confirmed");
  console.log("303 missing-answer review regressions passed");
 }
+
+{
+ // Drive the real click handler across refreshes. No browser libraries or external files.
+ const vm=require("node:vm"),source=require("node:fs").readFileSync(require.resolve("./app.js"),"utf8");
+ const a={...bank,course:"甲科",name:"甲<卷>"};
+ const b={id:6,course:"乙科",name:"乙卷",questions:[{...questions[0],id:7}]};
+ const exam={...session,mode:"模拟考试",pos:1,points:{1:2,2:3,3:5},responses:{1:"A",2:"B",3:"说明"},marks:{},deadline:Date.now()+60000,locked:false,feedback:false};
+ let saved=JSON.stringify({...fresh(),banks:[a,b],bank:a.id,next:8,session:exam});
+ const read=()=>JSON.parse(saved);
+ function reload(){
+   let click;
+   const main={focus(){},addEventListener(){}},node={addEventListener(){},classList:{toggle(){}}};
+   vm.runInNewContext(source,{
+     document:{documentElement:{dataset:{}},querySelector:s=>s==="#main"?main:node,querySelectorAll:()=>[],
+       addEventListener:(name,fn)=>{if(name==="click")click=fn}},
+     localStorage:{getItem:()=>saved,setItem:(_,value)=>{saved=value}},
+     AbortController,clearInterval(){},setInterval(){return 1}
+   });
+   return {main,act:(action,data={})=>click({target:{closest:()=>({dataset:{action,...data}})}})};
+ }
+ reload().act("select",{id:b.id});
+ assert.equal(read().bank,b.id);
+ const live=reload();live.act("resume");
+ assert.equal(read().bank,a.id,"续考应切回原题库");
+ assert.deepEqual(read().session,exam,"题序、当前位置、作答、分值和截止时间不变");
+ assert.match(live.main.innerHTML,/第 2 \/ 3 题/);
+ live.act("home");
+ assert.match(live.main.innerHTML,/甲科 · 甲&lt;卷&gt; · 模拟考试/);
+ live.act("select",{id:b.id});
+ const expired=read();expired.session.deadline=Date.now()-1;saved=JSON.stringify(expired);
+ const grading=reload();grading.act("resume");
+ assert.match(grading.main.innerHTML,/主观题自评/);
+ assert.equal(read().session.locked,true);
+ grading.act("home");grading.act("select",{id:b.id});
+ const finish=reload();finish.act("resume");finish.act("grade",{id:3,mark:"1"});
+ const done=read();
+ assert.equal(done.session,null);assert.equal(done.history.length,1);
+ assert.equal(done.history[0].bank,a.id);assert.equal(done.history[0].points,7);
+ assert.equal(done.history[0].maximum,10);
+ assert.deepEqual(latestWrong(done,a).map(q=>q.id),[2]);assert.deepEqual(latestWrong(done,b),[]);
+ finish.act("garden");assert.match(finish.main.innerHTML,/☀ 2 金币/);
+ assert.equal(courseWallet(done,b).sun,0);
+ console.log("303 cross-bank exam resume and grading regressions passed");
+}
+
