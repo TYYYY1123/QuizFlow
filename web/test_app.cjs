@@ -138,3 +138,18 @@ console.log("303 final answer key regression tests passed");
  console.log("303 cross-bank exam resume and grading regressions passed");
 }
 
+
+{
+ const {definitions}=require("./importer.js");
+ const notes="# 数据库\n主键是指唯一标识记录的字段。索引用于加快查询速度；事务包括提交、回滚。\n缓存由键和值组成。\n重试的原因是请求暂时失败。";
+ const practice=definitions(notes);
+ assert.equal(practice.rows.length,5);
+ assert.deepEqual(practice.rows.map(x=>x.answer),["唯一标识记录的字段","加快查询速度","提交、回滚","键和值","请求暂时失败"]);
+ assert.ok(practice.rows.every(q=>q.topic==="数据库"&&q.source==="derived"&&notes.includes(q.evidence)&&q.evidence.includes(q.answer)));
+ assert.equal(definitions("今天要早点睡。明天看老师反馈。\n答案：A\n请问什么是缓存？").rows.length,0);
+ assert.equal(definitions("缓存：读写优化\n缓存：读写优化").rows.length,1);
+ const many=definitions(Array.from({length:44},(_,i)=>"缓存"+i+"：测试数据").join("\n"));
+ assert.equal(many.rows.length,40);
+ assert.match(many.warnings.join(" "),/40/);
+ console.log("303 evidence-grounded practice generation passed");
+}

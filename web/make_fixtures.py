@@ -23,3 +23,57 @@ xref=len(out);out.extend(f"xref\n0 {len(offsets)}\n0000000000 65535 f \n".encode
 for off in offsets[1:]:out.extend(f"{off:010} 00000 n \n".encode())
 out.extend(f"trailer\n<< /Size {len(offsets)} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode())
 (p/"sample.pdf").write_bytes(out)
+
+# Complex Office regressions: synthetic, no external files.
+from io import BytesIO
+W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+P = "http://schemas.openxmlformats.org/presentationml/2006/main"
+A = "http://schemas.openxmlformats.org/drawingml/2006/main"
+R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+PR = "http://schemas.openxmlformats.org/package/2006/relationships"
+
+def pack(parts):
+    out = BytesIO()
+    with ZipFile(out, "w", ZIP_DEFLATED) as z:
+        for name, text in parts.items():
+            z.writestr(name, text)
+    return out.getvalue()
+
+def wr(text):
+    return f"<w:r><w:t>{text}</w:t></w:r>"
+
+def wp(text):
+    return f"<w:p>{text}</w:p>"
+
+def ar(text):
+    return f"<a:r><a:t>{text}</a:t></a:r>"
+
+def slide(*pars):
+    text = "".join(f"<a:p>{p}</a:p>" for p in pars)
+    return f'<p:sld xmlns:p="{P}" xmlns:a="{A}"><p:cSld><p:spTree><p:sp><p:txBody>{text}</p:txBody></p:sp></p:spTree></p:cSld></p:sld>'
+
+soft = '<w:r><w:br/></w:r>'
+word = f'<w:document xmlns:w="{W}"><w:body>'
+word += wp(wr("单选题"))
+word += '<w:tbl><w:tr><w:tc>' + wp(wr("1. 表格里的题") + soft + wr("A. 甲") + "<w:r><w:cr/></w:r>" + wr("B. 乙")) + '</w:tc></w:tr></w:tbl>'
+word += '<w:moveFrom>' + wp(wr("1. 移除的题")) + '</w:moveFrom>'
+word += wp('<w:r><w:pict><w:txbxContent>' + wp(wr("2. 文本框里的题") + soft + wr("A. 丙") + soft + wr("B. 丁")) + '</w:txbxContent></w:pict></w:r>')
+word += wp(wr("答案汇总：") + soft + wr("1. A") + "<w:r><w:tab/></w:r>" + wr("2. B")) + "</w:body></w:document>"
+
+manifest = (f'<p:presentation xmlns:p="{P}" xmlns:r="{R}"><p:sldIdLst>'
+            '<p:sldId id="256" r:id="rQ"/><p:sldId id="257" r:id="rA"/>'
+            '</p:sldIdLst></p:presentation>')
+relations = (f'<Relationships xmlns="{PR}">'
+             f'<Relationship Id="rA" Type="{R}/slide" Target="slides/slide1.xml"/>'
+             f'<Relationship Id="rQ" Type="{R}/slide" Target="/ppt/slides/slide7.xml"/>'
+             '</Relationships>')
+deck = {"ppt/presentation.xml": manifest, "ppt/_rels/presentation.xml.rels": relations,
+        "ppt/slides/slide7.xml": slide(ar("单选题"), "<a:br/>".join(map(ar, ("1. 幻灯片里的题", "A. 假", "B. 真")))),
+        "ppt/slides/slide1.xml": slide(ar("答案汇总："), ar("1. B")),
+        "ppt/slides/slide9.xml": slide(ar("1. 不在放映列表里的题"))}
+files = {"complex.docx": pack({"word/document.xml": word}), "reordered.pptx": pack(deck),
+         "bad-deck.pptx": pack({**deck, "ppt/_rels/presentation.xml.rels": relations.replace("slide7.xml", "slide404.xml")}),
+         "image-only.docx": pack({"word/document.xml": f'<w:document xmlns:w="{W}"><w:body><w:p><w:r><w:drawing/></w:r></w:p></w:body></w:document>'})}
+
+for filename, content in files.items():
+    (p / filename).write_bytes(content)

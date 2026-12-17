@@ -77,6 +77,25 @@ const fs=require("node:fs");
    assert.match(await page.locator("#reviewjson").inputValue(),/Test question/);
    await page.locator('[data-action="home"]').click();
  }
+
+ // Answer keys after soft breaks and reordered slides.
+ for(const [file,stems,answers] of [
+   ["complex.docx",["表格里的题","文本框里的题"],["A","B"]],
+   ["reordered.pptx",["幻灯片里的题"],["B"]]
+ ]){
+   await page.locator("#file").setInputFiles("web/fixtures/"+file);
+   await page.getByRole("heading",{name:"资料导入与校对"}).waitFor();
+   const questions=JSON.parse(await page.locator("#reviewjson").inputValue());
+   assert.deepEqual(questions.map(q=>q.stem),stems);
+   assert.deepEqual(questions.map(q=>q.answer),answers);
+   assert.ok(questions.every(q=>q.source==="imported"));
+   await page.locator('[data-action="home"]').click();
+ }
+ for(const [file,notice] of [["bad-deck.pptx",/幻灯片顺序表有缺失/],["image-only.docx",/OCR/]]){
+   await page.locator("#file").setInputFiles("web/fixtures/"+file);
+   await page.waitForFunction(source=>new RegExp(source).test(document.querySelector("#toast")?.textContent||""),notice.source);
+   assert.equal(await page.locator("#reviewjson").count(),0);
+ }
  await page.screenshot({path:"dist/303-mobile-preview.png",fullPage:true});
  await page.setViewportSize({width:1200,height:850});
  await page.screenshot({path:"dist/303-desktop-preview.png",fullPage:true});

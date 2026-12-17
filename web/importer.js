@@ -83,13 +83,43 @@ function parse(text){
   for(const n of key.keys())if(!seen.has(n))warnings.push("文末答案 "+n+" 没有找到对应题号。");
   return {rows,drafts,warnings};
 }
-function definitions(text){const rows=[],warnings=[];let topic="未分类";
- for(const raw of text.split(/\r?\n/)){const line=raw.trim();if(!line)continue;
-   if(/^#/.test(line)){topic=line.replace(/^#+\s*/,"");continue}
-   const m=line.match(/^([^:：]{1,60})[:：]\s*(.{2,})$/);
-   if(!m){warnings.push("未识别定义："+line.slice(0,80));continue}
-   rows.push({stem:"请解释："+m[1],kind:"名词解释",options:{},answer:m[2],topic,explanation:"依据原笔记定义，请核对。",source:"derived",evidence:line});
- }return {rows,warnings}}
+function definitions(text){
+  const rows=[],warnings=[],seen=new Set();let topic="",omitted=0,overflow=false;
+  const rules=[
+    [/^(.{2,35}?)\s*(?:是指|指的是|指)\s*(.{3,230})$/,"definition"],
+    [/^(.{2,35}?)\s*(?:主要包括|包括|分为)\s*[:：]?\s*(.{3,230})$/,"list"],
+    [/^(.{2,35}?)\s*由\s*(.{3,200}?)\s*组成$/,"parts"],
+    [/^(.{2,35}?)\s*(?:的主要作用是|的作用是|主要用于|用于)\s*(.{3,230})$/,"use"],
+    [/^(.{2,35}?)\s*(?:的主要原因是|的原因是|是由于)\s*(.{3,230})$/,"cause"],
+    [/^([^：:。！？?，,；;]{2,40})[:：]\s*(.{2,230})$/,"definition"]
+  ];
+  for(const raw of String(text??"").split(/\r?\n/)){
+    const line=raw.trim();if(!line)continue;
+    const h=line.match(/^#{1,6}\s*(.{1,80})$/);if(h){topic=h[1].trim();continue}
+    for(const fragment of line.match(/[^。！？；]+[。！？；]?/g)||[]){
+      const evidence=fragment.trim();
+      const clause=evidence.replace(/^(?:[-*•]\s+|[（(]?\d{1,3}[）).．、]\s*)/,"").replace(/[。！？；]$/,"").trim();
+      if(!clause||/[?？]$/.test(evidence)||/^(?:答案|参考答案|解析|例题|练习|备注|注意|思考|章节|第.{0,8}节)\s*[:：]/.test(clause)){omitted++;continue}
+      let item=null;
+      for(const [rule,type] of rules){
+        const hit=clause.match(rule);if(!hit)continue;
+        const name=hit[1].trim(),answer=hit[2].trim();
+        if(!name||!/[\p{L}\p{N}]/u.test(answer)||/[，,、:：。!！?？]/.test(name)||answer.length<2)continue;
+        const stem=type==="definition"?"请解释："+name:type==="list"?"按资料列出「"+name+"」的分类或内容。":type==="parts"?"「"+name+"」由哪些部分组成？":type==="use"?"「"+name+"」的作用是什么？":"资料给出的「"+name+"」的原因是什么？";
+        item={stem,kind:type==="definition"?"名词解释":"简答题",options:{},answer,topic:topic||name,explanation:"由资料原文提炼，仅作练习参考。",source:"derived",evidence};
+        break;
+      }
+      if(!item){omitted++;continue}
+      const key=item.stem+"\\u0000"+item.answer;if(seen.has(key))continue;
+      if(rows.length>=40){overflow=true;break}
+      seen.add(key);rows.push(item);
+    }
+    if(overflow)break;
+  }
+  if(overflow)warnings.push("一次最多生成 40 道；其余资料可以分批生成。");
+  if(omitted)warnings.push("有 "+omitted+" 段未提取到清楚的作答依据，已跳过，未猜答案。");
+  return {rows,warnings};
+}
 function csv(text){
   const matrix=[];let row=[],cell="",quoted=false;
   for(let i=0;i<text.length;i++){const c=text[i];if(c==='"'){if(quoted&&text[i+1]==='"'){cell+='"';i++}else quoted=!quoted}
@@ -119,7 +149,7 @@ async function unzip(buffer){
     const flags=d.getUint16(p+8,true),method=d.getUint16(p+10,true),size=d.getUint32(p+20,true),out=d.getUint32(p+24,true),n=d.getUint16(p+28,true),extra=d.getUint16(p+30,true),comment=d.getUint16(p+32,true),off=d.getUint32(p+42,true);
     if(p+46+n+extra+comment>u.length||off+30>u.length)throw Error("ZIP 文件越界");
     const name=dec.decode(u.slice(p+46,p+46+n));p+=46+n+extra+comment;
-    if(!/^(word\/document\.xml|ppt\/slides\/slide\d+\.xml|xl\/sharedStrings\.xml|xl\/worksheets\/sheet\d+\.xml)$/.test(name))continue;
+    if(!/^(word\/document\.xml|ppt\/(?:slides\/slide\d+\.xml|presentation\.xml|_rels\/presentation\.xml\.rels)|xl\/sharedStrings\.xml|xl\/worksheets\/sheet\d+\.xml)$/.test(name))continue;
     total+=out;if(flags&1||out>8_000_000||total>24_000_000)throw Error("加密或体积过大的文档暂不支持");
     if(d.getUint32(off,true)!==0x04034b50)throw Error("ZIP 条目无效");
     const start=off+30+d.getUint16(off+26,true)+d.getUint16(off+28,true);
@@ -137,15 +167,69 @@ async function unzip(buffer){
 function xml(s){if(/<!DOCTYPE|<!ENTITY/i.test(s))throw Error("不支持外部实体");const doc=new DOMParser().parseFromString(s,"application/xml");if(doc.getElementsByTagName("parsererror").length)throw Error("文档 XML 无效");return doc}
 const tags=(el,name)=>Array.from(el.getElementsByTagNameNS("*",name));
 const texts=el=>tags(el,"t").map(t=>t.textContent).join("");
+// OOXML soft breaks are elements, not characters in text runs.
+const WORD_NS=new Set(["http://schemas.openxmlformats.org/wordprocessingml/2006/main","http://purl.oclc.org/ooxml/wordprocessingml/main"]);
+const DRAW_NS=new Set(["http://schemas.openxmlformats.org/drawingml/2006/main","http://purl.oclc.org/ooxml/drawingml/main"]);
+const REL_NS=["http://schemas.openxmlformats.org/officeDocument/2006/relationships","http://purl.oclc.org/ooxml/officeDocument/relationships"];
+function officeParagraphs(doc,word){
+  const ns=word?WORD_NS:DRAW_NS,omitted=el=>word&&ns.has(el.namespaceURI)&&["del","moveFrom"].includes(el.localName);
+  return tags(doc,"p").filter(p=>{
+    if(!ns.has(p.namespaceURI))return false;
+    for(let el=p.parentElement;el;el=el.parentElement)if(omitted(el))return false;
+    return true;
+  }).map(p=>{
+    const parts=[],stack=[...p.children].reverse();
+    while(stack.length){
+      const el=stack.pop(),local=el.localName;
+      if(omitted(el))continue;
+      if(ns.has(el.namespaceURI)){
+        if(local==="p")continue; // Nested text-box paragraphs have their own turn.
+        if(local==="t"){parts.push(el.textContent);continue}
+        if(local==="br"||(word&&local==="cr")){parts.push("\n");continue}
+        if(word&&local==="tab"){parts.push("\t");continue}
+      }
+      for(let node=el.lastElementChild;node;node=node.previousElementSibling)stack.push(node)
+    }
+    return parts.join("");
+  }).join("\n");
+}
+async function orderedSlides(entries){
+  const list=entries.get("ppt/presentation.xml");
+  if(!list)return [...entries.keys()].filter(k=>/^ppt\/slides\/slide\d+\.xml$/.test(k))
+    .sort((a,b)=>Number(a.match(/(\d+)\.xml$/)[1])-Number(b.match(/(\d+)\.xml$/)[1]));
+  const presentation=xml(await list()),ids=tags(presentation,"sldIdLst")[0];
+  if(!ids||!ids.children.length)return [];
+  const rels=entries.get("ppt/_rels/presentation.xml.rels");
+  if(!rels)throw Error("幻灯片顺序表缺失，请用 PowerPoint 重新保存后再导入");
+  const paths=new Map();
+  for(const rel of tags(xml(await rels()),"Relationship")){
+    if(!REL_NS.some(ns=>rel.getAttribute("Type")===ns+"/slide")||rel.getAttribute("TargetMode")==="External")continue;
+    const part=rel.getAttribute("Target")?.match(/^(?:\.\/|\/ppt\/)?(slides\/slide\d+\.xml)$/)?.[1];
+    const id=rel.getAttribute("Id");
+    if(part&&id)paths.set(id,paths.has(id)?null:"ppt/"+part);
+  }
+  const out=[],seen=new Set();
+  for(const el of Array.from(ids.children).filter(el=>el.localName==="sldId")){
+    const id=REL_NS.map(ns=>el.getAttributeNS(ns,"id")).find(Boolean),part=paths.get(id);
+    if(!part||!entries.has(part)||seen.has(part))throw Error("幻灯片顺序表有缺失或重复，请重新保存后再导入");
+    seen.add(part);out.push(part);
+  }
+  return out;
+}
 async function office(file){
   const entries=await unzip(await file.arrayBuffer());const name=file.name.toLowerCase();
   if(name.endsWith(".docx")){
     if(!entries.has("word/document.xml"))throw Error("Word 正文缺失");
-    const doc=xml(await entries.get("word/document.xml")());return {text:tags(doc,"p").map(texts).join("\n")};
+    const text=officeParagraphs(xml(await entries.get("word/document.xml")()),true);
+    if(!text.trim())throw Error("Word 正文没有可读取的文字；如果是扫描页，请另存为图片后用 OCR 识别");
+    return {text};
   }
   if(name.endsWith(".pptx")){
-    const slides=[...entries.keys()].filter(k=>k.startsWith("ppt/")).sort((a,b)=>Number(a.match(/(\d+)\.xml$/)[1])-Number(b.match(/(\d+)\.xml$/)[1]));
-    const paragraphs=[];for(const s of slides){paragraphs.push(tags(xml(await entries.get(s)()),"p").map(texts).join("\n"))}return {text:paragraphs.join("\n\n")};
+    const slides=await orderedSlides(entries),paragraphs=[];
+    for(const s of slides)paragraphs.push(officeParagraphs(xml(await entries.get(s)()),false));
+    const text=paragraphs.join("\n\n");
+    if(!text.trim())throw Error("PPT 没有可读取的文字；如果整页是图片，请另存为图片后用 OCR 识别");
+    return {text};
   }
   const shared=entries.has("xl/sharedStrings.xml")?tags(xml(await entries.get("xl/sharedStrings.xml")()),"si").map(texts):[];
   const sheets=[...entries.keys()].filter(k=>k.startsWith("xl/worksheets/")).sort((a,b)=>Number(a.match(/(\d+)\.xml$/)[1])-Number(b.match(/(\d+)\.xml$/)[1]));
