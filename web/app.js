@@ -122,7 +122,7 @@ function home(){
   '<p class="muted">网页版预览 · 题库与花园数据仅保存在此浏览器，不与桌面版自动同步。</p>';
   $("#file").addEventListener("change",async e=>{const file=e.target.files[0];if(!file)return;try{
     toast("正在本地读取资料…");const data=await Import303.read(file);
-    pendingImport={name:data.name||file.name.replace(/\.[^.]+$/,""),sourceName:file.name,text:data.text||"",rows:(data.rows||[]).map(q=>({...q,source:q.source||"imported"})),warnings:data.warnings||[],drafts:data.drafts||[]};
+    pendingImport={name:data.name||file.name.replace(/\.[^.]+$/,""),sourceName:file.name,text:data.text||"",rows:(data.rows||[]).map(q=>({...q,source:q.source||"imported"})),warnings:[],readWarnings:data.warnings||[],drafts:data.drafts||[]};
     if(data.text)Object.assign(pendingImport,Import303.parse(data.text));
     page("import");
   }catch(err){toast("导入失败："+err.message)}});
@@ -135,6 +135,7 @@ function importView(){
  main.innerHTML=heading("IMPORT & CHECK","资料导入与校对","资料原题和派生练习分别标注，缺少答案的题不会自动补答案。")+
  '<section class="panel"><label>科目名称 <input id="course" value="'+esc(p.course||bank()?.course||p.name)+'"></label> <label>题库名称 <input id="bankname" value="'+esc(p.name)+'"></label><h3>原文（可粘贴 PDF、图片识别后的文字）</h3><textarea id="source">'+esc(p.text)+'</textarea><div class="actions"><button data-action="parse-text">识别题目</button><button data-action="derive">从复习资料生成练习</button></div></section>'+
  '<section class="panel"><h2>校对题目 · '+p.rows.length+'</h2><p class="muted">原题标识为 imported，笔记转练习为 derived，AI 生成或手动题分别为 ai、manual。笔记生成题可看原文依据，不能当作老师题库。</p>'+
+ ((p.readWarnings||[]).length?'<div class="feedback wrong" role="status"><strong>资料读取提示</strong><p>'+esc(p.readWarnings.join("\n"))+'</p></div>':'')+
  (p.warnings.length?'<details open><summary>未识别或缺少答案 '+p.warnings.length+' 项</summary><p class="feedback wrong">'+esc(p.warnings.slice(0,30).join("\n"))+'</p></details>':'')+
  (drafts.length?'<details open><summary>待补答案 · '+drafts.length+' 道</summary><p class="muted">题干和选项已保留在本次校对。确认答案后再入库；未补答的题在离开校对页时不会保存。手动补答会单独标注，不算老师的标准答案。</p><div class="review-list">'+drafts.slice(0,500).map((q,i)=>'<div class="bank"><div><small>'+esc(q.kind||"待确认")+'</small><h3>'+esc(q.stem)+'</h3></div><button type="button" data-action="edit-draft" data-id="'+i+'">补答案</button></div>').join("")+'</div></details>':'')+
  '<div class="actions"><button data-action="add-row">＋ 新增一题</button><label>保存方式 <select id="import-target"><option value="">创建新题库</option>'+state.banks.map(b=>'<option value="'+b.id+'" '+(p.target===b.id?"selected":"")+'>'+esc(b.course+" / "+b.name)+'</option>').join("")+'</select></label></div>'+

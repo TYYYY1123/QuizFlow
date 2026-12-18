@@ -246,11 +246,13 @@ async function pdf(file){
   const task=lib.getDocument({data:new Uint8Array(await file.arrayBuffer()),isEvalSupported:false,cMapUrl:new URL("cmaps/",base).href,cMapPacked:true,standardFontDataUrl:new URL("standard_fonts/",base).href,wasmUrl:new URL("wasm/",base).href});
   try{
     const doc=await task.promise;if(doc.numPages>200)throw Error("请将 PDF 拆分为不超过200页的文件");
-    const pages=[];for(let n=1;n<=doc.numPages;n++){const page=await doc.getPage(n),content=await page.getTextContent();let line="",lastY=null,lines=[];
+    const pages=[],noText=[];for(let n=1;n<=doc.numPages;n++){const page=await doc.getPage(n),content=await page.getTextContent();let line="",lastY=null,lines=[];
       for(const item of content.items){if(typeof item.str!=="string")continue;const y=item.transform?.[5];if(lastY!==null&&Number.isFinite(y)&&Math.abs(y-lastY)>4&&line.trim()){lines.push(line.trim());line=""}line+=item.str+(item.hasEOL?"":" ");lastY=y??lastY;if(item.hasEOL){lines.push(line.trim());line="";lastY=null}}
-      if(line.trim())lines.push(line.trim());pages.push(lines.join("\n"));page.cleanup();
+      if(line.trim())lines.push(line.trim());const pageText=lines.join("\n").trim();if(!pageText)noText.push(n);pages.push(pageText);page.cleanup();
     }
-    const text=pages.join("\n\n");if(!text.trim())throw Error("PDF 无文字层，扫描件请将页面保存为图片再 OCR。");return {text};
+    const text=pages.join("\n\n");if(!text.trim())throw Error("PDF 共 "+doc.numPages+" 页，均无可读取文字；若是扫描件，请将页面另存为图片再 OCR。");
+    const warning=noText.length?"PDF 第 "+noText.slice(0,20).join("、")+" 页没有可读取的文字"+(noText.length>20?"（共 "+noText.length+" 页）":"")+"，本次跳过。若是扫描页，请另存为图片后使用 OCR。":"";
+    return {text,warnings:warning?[warning]:[]};
   }finally{await task.destroy()}
 }
 async function ocr(file){

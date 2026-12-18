@@ -77,3 +77,35 @@ files = {"complex.docx": pack({"word/document.xml": word}), "reordered.pptx": pa
 
 for filename, content in files.items():
     (p / filename).write_bytes(content)
+
+# Raster-only page beside a searchable page, plus a full scan fallback.
+from zlib import compress
+
+def emit_pdf(path, objects):
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for i, obj in enumerate(objects, 1):
+        offsets.append(len(out))
+        out.extend(f"{i} 0 obj\n".encode() + obj + b"\nendobj\n")
+    xref = len(out)
+    out.extend(f"xref\n0 {len(offsets)+1}\n0000000000 65535 f \n".encode())
+    for off in offsets:
+        out.extend(f"{off:010} 00000 n \n".encode())
+    out.extend(f"trailer\n<< /Size {len(offsets)+1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode())
+    path.write_bytes(out)
+
+def pdf_stream(payload, params=b""):
+    return b"<< /Length " + str(len(payload)).encode() + b" " + params + b" >>\nstream\n" + payload + b"\nendstream"
+
+def page_stream(content, image):
+    image_ref = b"/XObject << /Im1 7 0 R >>" if image else b"/Font << /F1 6 0 R >>"
+    return b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << " + image_ref + b" >> /Contents " + str(content).encode() + b" 0 R >>"
+
+raster = compress(bytes(30 if i % 13 < 4 else 240 for i in range(4096)))
+image = pdf_stream(raster, b"/Type /XObject /Subtype /Image /Width 64 /Height 64 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode")
+catalog = b"<< /Type /Catalog /Pages 2 0 R >>"
+font = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"
+scan = pdf_stream(b"q 250 0 0 250 60 420 cm /Im1 Do Q")
+text_first = b"BT /F1 14 Tf 50 750 Td (1. Mixed PDF text item) Tj 0 -25 Td (A. Yes) Tj 0 -25 Td (B. No) Tj 0 -25 Td (B) Tj ET"
+emit_pdf(p/"mixed.pdf", [catalog, b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",page_stream(5,False),page_stream(8,True),pdf_stream(text_first),font,image,scan])
+emit_pdf(p/"scan-only.pdf", [catalog,b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",page_stream(8,True),b"null",b"null",font,image,scan])
