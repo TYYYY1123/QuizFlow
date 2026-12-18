@@ -111,15 +111,29 @@ function flowerSvg(species="daisy",growth=3){
   return '<svg viewBox="0 0 120 145" aria-hidden="true"><ellipse cx="60" cy="134" rx="43" ry="8" fill="#c5d9bf" opacity=".5"/><path d="M60 105V'+top+'" stroke="#47755A" stroke-width="4" stroke-linecap="round"/><path d="M60 91Q30 61 29 82Q35 98 60 91M60 78Q82 48 92 62Q91 78 60 78" fill="#87ac82"/>'+bloom+'<path d="M36 106h48l-7 26H43z" fill="#C8A68B"/><rect x="33" y="102" width="54" height="10" rx="4" fill="#D8B89B"/></svg>';
 }
 function home(){
-  const active=sessionBank();
-  const b=bank(),n=b?.questions.length||0,wrong=b?latestWrong(state,b).length:0,done=b?state.history.filter(h=>h.bank===b.id).length:0;
-  main.innerHTML=heading("YOUR STUDY SPACE","学习工作台","按自己的节奏，慢慢发芽。",'<button class="primary" data-action="import">＋ 导入题库</button><input type="file" id="file" accept=".json,.txt,.md,.csv,.docx,.pptx,.xlsx,.pdf,.png,.jpg,.jpeg" hidden>')+
-  '<section class="hero"><div><p class="eyebrow">A LITTLE BETTER EVERY DAY</p><h2>把知识种成一片花园。</h2><p>蓝蓝：认真学一点，金币和露水都会慢慢攒起来！</p><button data-action="garden" style="margin-top:12px">去看看花园 →</button></div>'+mascot()+'</section>'+
-  '<div class="stats">'+[["当前题量",n],["待复习错题",wrong],["已完成练习",done]].map(([k,v])=>'<div class="stat"><small>'+k+'</small><strong>'+v+'</strong></div>').join("")+'</div>'+
-  '<div class="section-head"><h2>我的题库</h2><small>'+state.banks.length+' 个题库</small></div><section class="panel">'+(state.banks.length?state.banks.map(x=>'<div class="bank '+(x.id===state.bank?"selected":"")+'"><div><h3>'+esc(x.name)+'</h3><small>'+esc(x.course)+' · '+x.questions.length+' 道题</small></div><button data-action="select" data-id="'+x.id+'">'+(x.id===state.bank?"当前题库":"选择题库")+'</button></div>').join(""):'<div class="empty"><strong>第一片绿意，从一道题开始。</strong><p>导入 Word、PPT、Excel、TXT 或先试试示例。</p><button data-action="sample">加载示例题库</button></div>')+'</section>'+
-  '<h2>开始学习</h2><div class="modes">'+MODES.map((m,i)=>'<button class="mode" data-action="start" data-mode="'+i+'" '+(!b||state.session?"disabled":"")+'><span>'+["≡","⇄","◷","↺","◎","☆","↗","◴"][i]+'</span><b>'+m+'</b><small>'+["按题目顺序","打乱练习","自定义组卷","再练错题","按题型练习","重点收藏","专项强化","间隔复习"][i]+'</small></button>').join("")+'</div>'+
-  (state.session?'<section class="panel"><div class="actions"><div><h3>'+esc(active?.course)+' · '+esc(active?.name)+' · '+esc(state.session.mode)+'</h3><small>已答 '+state.session.ids.filter(id=>state.session.responses[id]).length+' / '+state.session.ids.length+' 题 · 继续时将切回此题库</small></div><button class="primary" data-action="resume">'+(state.session.locked?"继续自评":state.session.mode===MODES[2]?"继续考试":"继续练习")+'</button><button data-action="discard">放弃本轮</button></div></section>':"")+
-  '<p class="muted">网页版预览 · 题库与花园数据仅保存在此浏览器，不与桌面版自动同步。</p>';
+  const session=state.session,active=sessionBank(),b=bank(),n=b?.questions.length||0;
+  const history=b?state.history.filter(h=>h.bank===b.id):[],wrong=b?latestWrong(state,b).length:0;
+  const seen=new Set(history.flatMap(h=>h.attempts.map(a=>a.id))),unseen=b?b.questions.filter(q=>!seen.has(q.id)).length:0;
+  const date=new Date(),today=(date.getMonth()+1)+"/"+date.getDate();
+  const dateLabel='<time datetime="'+localDay(date)+'">'+today+'</time>';
+  const hasQuestions=n>0,canStart=hasQuestions&&!session;
+  const resumeText=session?.locked?"继续自评":session?.mode===MODES[2]?"继续考试":"继续练习";
+  const heroTitle=session?"接着做刚才那一轮":hasQuestions?esc(b.name):"把知识种成一片花园";
+  const heroHint=session?(esc(active?.course)+" · "+esc(active?.name)+" · "+esc(session.mode)+"，已答 "+session.ids.filter(id=>session.responses[id]).length+" / "+session.ids.length+" 题。继续将切回这套题库。"):
+    hasQuestions?(unseen?"还有 "+unseen+" 道没做过。不确定的题可以收藏，下一轮集中练。":"这套题已练过一遍。重做错题，或挑一个题型再巩固。"):"导入老师的资料，或者先用示例题库试手。";
+  const heroButtons=session?'<button class="primary" data-action="resume">'+resumeText+'</button><button data-action="discard">放弃本轮</button>':
+    canStart?'<button class="primary" data-action="start" data-mode="0">开始练习 · '+n+' 题</button>'+(wrong?'<button data-action="start" data-mode="3">错题重做 · '+wrong+' 题</button>':'<button data-action="garden">我的花园</button>'):
+    '<button class="primary" data-action="import">导入资料</button><button data-action="sample">加载示例题库</button>';
+  const focusText=session?"把未完成的一轮做完，再决定接下来练哪部分。":
+    wrong?"先重做 "+wrong+" 道错题，看看哪些已经掌握。":unseen?"先做几道新题，遇到不会的就收藏，练完再回来复盘。":
+    hasQuestions?"重做相同的题前，不妨换成随机练习，看看换了顺序还能不能答对。":"选一门课，导入一份老师的资料。校对完答案后，就可以开始刷题。";
+  main.innerHTML=heading("YOUR STUDY SPACE","学习工作台","选一科，先练几道。进度保存在当前浏览器。",'<button class="primary" data-action="import">＋ 导入题库</button><input type="file" id="file" accept=".json,.txt,.md,.csv,.docx,.pptx,.xlsx,.pdf,.png,.jpg,.jpeg" hidden>')+
+  '<section class="hero study-hero" aria-labelledby="study-hero-title"><div class="hero-copy"><p class="eyebrow">303 <span aria-hidden="true">/</span> '+(hasQuestions?esc(b.course):"期末复习花园")+'</p><h2 id="study-hero-title">'+heroTitle+'</h2><p class="hero-hint">'+heroHint+'</p><div class="actions hero-actions">'+heroButtons+'</div></div><div class="hero-art">'+mascot()+'</div></section>'+
+  '<section class="panel today-review" aria-labelledby="today-title"><div class="today-copy"><h2 id="today-title">'+dateLabel+' 复习建议</h2><p>'+focusText+'</p></div><button data-view="plan">看复习计划 <span aria-hidden="true">→</span></button></section>'+
+  '<div class="stats study-stats">'+[["当前题量",n],["待复习错题",wrong],["已完成练习",history.length]].map(([k,v])=>'<div class="stat"><small>'+k+'</small><strong>'+v+'</strong></div>').join("")+'</div>'+
+  '<div class="section-head"><h2>我的题库</h2><small>'+state.banks.length+' 个题库</small></div><section class="panel study-banks">'+(state.banks.length?state.banks.map(x=>'<div class="bank '+(x.id===state.bank?"selected":"")+'"><div><h3>'+esc(x.name)+'</h3><small>'+esc(x.course)+' · '+x.questions.length+' 道题</small></div><button data-action="select" data-id="'+x.id+'">'+(x.id===state.bank?"当前题库":"选择题库")+'</button></div>').join(""):'<div class="empty"><strong>题库还空着</strong><p>支持 Word、PPT、Excel、TXT 等资料，也可以直接粘贴文字。</p><button data-action="paste">粘贴资料</button></div>')+'</section>'+
+  '<h2>开始学习</h2><div class="modes study-modes">'+MODES.map((m,i)=>'<button class="mode" data-action="start" data-mode="'+i+'" '+(!canStart||i===3&&!wrong?"disabled":"")+'><span aria-hidden="true">'+["≡","⇄","◷","↺","◎","☆","↗","◴"][i]+'</span><b>'+m+'</b><small>'+["按题目顺序","打乱题目","自定义组卷","再练错题","按题型练习","重点收藏","专项强化","间隔复习"][i]+'</small></button>').join("")+'</div>'+
+  '<p class="muted study-footer">题库与花园进度保存在当前浏览器，不会自动同步到桌面版。换设备前可以到「科目题库」导出备份。</p>';
   $("#file").addEventListener("change",async e=>{const file=e.target.files[0];if(!file)return;try{
     toast("正在本地读取资料…");const data=await Import303.read(file);
     pendingImport={name:data.name||file.name.replace(/\.[^.]+$/,""),sourceName:file.name,text:data.text||"",rows:(data.rows||[]).map(q=>({...q,source:q.source||"imported"})),warnings:[],readWarnings:data.warnings||[],drafts:data.drafts||[]};
@@ -241,7 +255,7 @@ function resultView(){if(!result){page("home");return}
 let renderAbort;
 function render(){
   clearInterval(timer);timer=null;if(renderAbort)renderAbort.abort();renderAbort=new AbortController();
-  document.querySelectorAll(".nav").forEach(el=>el.classList.toggle("active",el.dataset.view===view));
+  document.querySelectorAll(".nav").forEach(el=>{const current=el.dataset.view===view;el.classList.toggle("active",current);if(current)el.setAttribute("aria-current","page");else el.removeAttribute("aria-current")});
   ({home,garden:gardenView,history:historyView,quiz,result:resultView,import:importView,manage:manageView,exam:examView,plan:planView,ai:aiView}[view]||home)();
 }
 function fireworks(){
