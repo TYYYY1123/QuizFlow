@@ -72,6 +72,12 @@ function backupCheck(x){
  if(x.session){const s=x.session,b=x.banks.find(b=>b.id===s.bank);if(!b||!Array.isArray(s.ids)||!s.ids.length||!s.ids.every(id=>b.questions.some(q=>q.id===id))||!Number.isInteger(s.pos)||s.pos<0||s.pos>=s.ids.length||!s.responses||!s.marks)throw Error("未完成练习无效")}
  return migrate(x);
 }
+const FLOWER_GOAL={daisy:0,tulip:1,lavender:2,sunflower:3};
+function gardenProgress(state,b){
+  if(!b)return {tagged:0,mastered:0};
+  const qs=state.banks.filter(x=>x.course===b.course).flatMap(x=>x.questions).filter(q=>q.topic&&q.topic!=="未分类");
+  return {tagged:qs.length,mastered:new Set(qs.filter(q=>(state.cards[q.id]?.streak||0)>=3).map(q=>q.topic)).size};
+}
 function latestWrong(state,bank){
   const last=new Map();for(const h of state.history)if(h.bank===bank.id)for(const a of h.attempts)last.set(a.id,a.correct);
   return bank.questions.filter(q=>last.get(q.id)===false);
@@ -88,7 +94,7 @@ function finalize(state,bank,session,marks={}){
   const result={bank:bank.id,mode:session.mode,at:new Date().toISOString(),attempts,score:attempts.filter(a=>a.correct).length,total:attempts.length,points:attempts.reduce((n,a)=>n+(a.correct?a.points:0),0),maximum:attempts.reduce((n,a)=>n+a.points,0),reward:g.sun-localBefore};
   state.history.push(result);state.session=null;return result;
 }
-if(typeof module!=="undefined")module.exports={fresh,normalize,parseLegacy,grant,plant,irrigate,finalize,latestWrong,TYPES,objective,examSelection,backupCheck,statsFor,due,courseWallet,migrate};
+if(typeof module!=="undefined")module.exports={fresh,normalize,parseLegacy,grant,plant,irrigate,finalize,latestWrong,TYPES,objective,examSelection,backupCheck,statsFor,due,courseWallet,migrate,gardenProgress};
 if(typeof document!=="undefined"){
 const $=s=>document.querySelector(s),main=$("#main"),esc=escapeHtml;
 let state,view="home",timer=null,toastTimer=null,result=null,pendingImport=null;
@@ -241,11 +247,20 @@ function grade(){
   const q=qs[0];main.innerHTML=heading("REVIEW","主观题自评","对照参考答案，诚实记录掌握情况。")+'<section class="panel"><div class="question">'+esc(q.stem)+'</div><p>你的答案：'+esc(s.responses[q.id])+'</p><div class="feedback">参考答案'+answerNote(q)+'：'+esc(q.answer)+'</div><div class="actions"><button data-action="home">稍后自评</button><button data-action="grade" data-id="'+q.id+'" data-mark="0">还没掌握</button><button class="primary" data-action="grade" data-id="'+q.id+'" data-mark="1">我答对了</button></div></section>';
 }
 function next(){const s=state.session;s.feedback=false;if(s.pos+1>=s.ids.length){s.locked=true;save();render()}else{s.pos++;save();render()}}
-function unlocked(species){const b=bank();if(!b)return false;if(species==="daisy")return true;const mastered=new Set(state.banks.filter(x=>x.course===b.course).flatMap(x=>x.questions).filter(q=>(state.cards[q.id]?.streak||0)>=3&&q.topic!=="未分类").map(q=>q.topic)).size;return mastered>=({tulip:1,lavender:2,sunflower:3}[species]||99)}
+function unlocked(species){const b=bank();return !!b&&Object.hasOwn(FLOWER_GOAL,species)&&gardenProgress(state,b).mastered>=FLOWER_GOAL[species]}
 function gardenView(){
-  const g=courseWallet(state,bank());
+  const b=bank(),g=courseWallet(state,b),{tagged,mastered}=gardenProgress(state,b);
   main.innerHTML=heading("GROW SOMETHING GOOD","我的学习花园","每门科目独立花园 · 每日首次答对获得金币、露水和经验。",'<div class="wallet"><span class="pill">☀ '+g.sun+' 金币</span><span class="pill">◉ '+g.water+' 露水</span><span class="pill">XP '+ (g.xp||0) +' </span></div>')+
-  '<h2>花种商店</h2><div class="flowers">'+Object.entries(FLOWERS).map(([k,[name,cost,steps]])=>'<article class="flower">'+flowerSvg(k,steps)+'<h3>'+name+'</h3><small>成长需要 '+steps+' 露水</small><br><button data-action="plant" data-species="'+k+'" '+(g.sun<cost||!unlocked(k)?"disabled":"")+'>'+(unlocked(k)?cost+' 金币 · 种植':'掌握 '+({tulip:1,lavender:2,sunflower:3}[k]||0)+' 个知识点解锁')+'</button></article>').join("")+'</div><div class="section-head"><h2>我的植物</h2></div>'+
+  '<section class="panel" aria-labelledby="flower-progress"><h2 id="flower-progress">花种解锁进度</h2>'+
+  (b?'<p><strong>'+esc(b.course)+'</strong>：已掌握 '+mastered+' 个知识点。</p><p class="muted">'+
+    (tagged?'同一带知识点标签的题连续答对 3 次，算掌握 1 个知识点。同一知识点不会重复计数。':'这门课暂时没有标注知识点的题。导入资料时，可在校对页点「修改」，填上题目的「知识点」。只刷完一遍不会解锁新花种，但仍可以攒金币种小雏菊。')+'</p>':
+    '<p class="muted">先到学习首页导入或选中一套题库，再来查看该科目的花种进度。</p>')+'</section>'+
+  '<h2>花种商店</h2><div class="flowers">'+Object.entries(FLOWERS).map(([k,[name,cost,steps]])=>{
+    const goal=FLOWER_GOAL[k],open=!!b&&mastered>=goal,missing=Math.max(0,cost-g.sun);
+    return '<article class="flower">'+flowerSvg(k,steps)+'<h3>'+name+'</h3><small>成长需要 '+steps+' 露水</small><br>'+
+      '<button data-action="plant" data-species="'+k+'" '+(!open||missing?"disabled":"")+'>'+
+      (!b?'先选题库':open?(missing?'还差 '+missing+' 金币':cost+' 金币 · 种植'):'知识点 '+mastered+' / '+goal+' · 未解锁')+'</button></article>';
+  }).join("")+'</div><div class="section-head"><h2>我的植物</h2></div>'+
   (g.plants.length?'<div class="flowers">'+g.plants.map(p=>{const [name,,steps]=FLOWERS[p.species];return '<article class="flower">'+flowerSvg(p.species,p.growth)+'<h3>'+name+'</h3><small>'+(p.growth===steps?"已经开花":p.growth+" / "+steps+" 成长")+'</small><br><button data-action="water" data-id="'+p.id+'" '+(p.growth>=steps||g.water<1?"disabled":"")+'>浇水 · 1 露水</button></article>'}).join("")+'</div>':'<section class="panel empty"><strong>还没有种下花朵。</strong>先做几道题，收集一点金币吧。</section>');
 }
 function historyView(){main.innerHTML=heading("YOUR PROGRESS","学习记录","每一次练习，都是成长的证据。")+

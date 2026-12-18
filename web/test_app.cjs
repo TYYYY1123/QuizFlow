@@ -153,3 +153,14 @@ console.log("303 final answer key regression tests passed");
  assert.match(many.warnings.join(" "),/40/);
  console.log("303 evidence-grounded practice generation passed");
 }
+
+{
+ const {gardenProgress}=require('./app.js');
+ const b={course:'Python',questions:[{id:1,topic:'循环'},{id:2,topic:'循环'},{id:3,topic:'未分类'},{id:4,topic:'列表'}]};
+ const other={course:'C',questions:[{id:5,topic:'指针'}]};
+ const state={banks:[b,other],cards:Object.fromEntries([3,4,10,2,7].map((streak,i)=>[i+1,{streak}]))};
+ require('node:assert/strict').deepEqual(gardenProgress(state,b),{tagged:3,mastered:1});
+ require('node:assert/strict').deepEqual(gardenProgress(state,other),{tagged:1,mastered:1});
+ require('node:assert/strict').deepEqual(gardenProgress(state,null),{tagged:0,mastered:0});
+ console.log('303 flower unlock progress tests passed');
+}
