@@ -104,6 +104,15 @@ const fs=require("node:fs");
    assert.equal(await page.locator("#reviewjson").count(),0);
  }
 
+ // The last option and the answer may be on the next PDF page.
+ await page.locator("#file").setInputFiles("web/fixtures/split-question.pdf");
+ await page.getByRole("heading",{name:"资料导入与校对"}).waitFor();
+ const split=JSON.parse(await page.locator("#reviewjson").inputValue());
+ assert.equal(split.length,1);
+ assert.deepEqual([split[0].stem,split[0].options,split[0].answer,split[0].source],
+   ["Which value is even?",{A:"3",B:"5",C:"7",D:"8"},"D","imported"]);
+ await page.locator('[data-action="home"]').click();
+
  // Mixed PDFs must not silently discard raster pages.
  await page.locator("#file").setInputFiles("web/fixtures/mixed.pdf");
  await page.getByRole("heading",{name:"资料导入与校对"}).waitFor();

@@ -109,3 +109,9 @@ scan = pdf_stream(b"q 250 0 0 250 60 420 cm /Im1 Do Q")
 text_first = b"BT /F1 14 Tf 50 750 Td (1. Mixed PDF text item) Tj 0 -25 Td (A. Yes) Tj 0 -25 Td (B. No) Tj 0 -25 Td (B) Tj ET"
 emit_pdf(p/"mixed.pdf", [catalog, b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",page_stream(5,False),page_stream(8,True),pdf_stream(text_first),font,image,scan])
 emit_pdf(p/"scan-only.pdf", [catalog,b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",page_stream(8,True),b"null",b"null",font,image,scan])
+
+# A single original item may continue over a physical page break.
+split_first = pdf_stream(b"BT /F1 14 Tf 50 730 Td (1. Which value is even?) Tj 0 -25 Td (A. 3) Tj 0 -25 Td (B. 5) Tj 0 -25 Td (C. 7) Tj ET")
+split_next = pdf_stream(b"BT /F1 14 Tf 50 730 Td (D. 8) Tj 0 -25 Td (D) Tj ET")
+emit_pdf(p/"split-question.pdf", [catalog, b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+    page_stream(5,False),page_stream(7,False),split_first,font,split_next])
