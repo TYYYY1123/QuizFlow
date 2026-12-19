@@ -1,0 +1,28 @@
+name: 303 offline HTML
+on:
+  push:
+    branches: ['feature/303-study-garden']
+    paths:
+      - 'web/**'
+      - '.github/workflows/303-offline.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node --check web/importer.js && node --check web/app.js && node web/test_app.cjs
+      - run: python web/build.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: 303-Study-Garden-offline
+          path: dist/303-Study-Garden.html
+          retention-days: 30
+          if-no-files-found: error
