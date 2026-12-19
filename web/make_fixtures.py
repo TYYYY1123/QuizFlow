@@ -115,3 +115,18 @@ split_first = pdf_stream(b"BT /F1 14 Tf 50 730 Td (1. Which value is even?) Tj 0
 split_next = pdf_stream(b"BT /F1 14 Tf 50 730 Td (D. 8) Tj 0 -25 Td (D) Tj ET")
 emit_pdf(p/"split-question.pdf", [catalog, b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
     page_stream(5,False),page_stream(7,False),split_first,font,split_next])
+
+# Chinese searchable text, with source operators deliberately interleaving columns.
+left=["1. 左栏第一题","A. 甲","B. 乙","答案：B"]
+right=["2. 右栏第二题","A. 丙","B. 丁","答案：A"]
+chars=sorted(set("".join(left+right)))
+pairs="\n".join(f"<{ord(c):04X}> <{ord(c):04X}>" for c in chars)
+cmap=pdf_stream((f"/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n/CMapName /SyntheticUnicode def\n/CMapType 2 def\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n{len(chars)} beginbfchar\n{pairs}\nendbfchar\nendcmap\nCMapName currentdict /CMap defineresource pop\nend\nend").encode())
+ops=["BT /F1 14 Tf"]
+for i,(l,r) in enumerate(zip(left,right)):
+    for x,t in [(46,l),(338,r)]:
+        ops.append(f"1 0 0 1 {x} {735-i*24} Tm <{t.encode('utf-16-be').hex()}> Tj")
+ops.append("ET")
+cid=b"<< /Type /Font /Subtype /CIDFontType2 /BaseFont /SyntheticCJK /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /DW 1000 >>"
+type0=b"<< /Type /Font /Subtype /Type0 /BaseFont /SyntheticCJK /Encoding /Identity-H /DescendantFonts [7 0 R] /ToUnicode 8 0 R >>"
+emit_pdf(p/"double-column-zh.pdf",[catalog,b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",page_stream(5,False),b"null",pdf_stream("\n".join(ops).encode()),type0,cid,cmap])

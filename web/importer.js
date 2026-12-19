@@ -238,6 +238,41 @@ async function office(file){
       const v=tags(c,"v")[0]?.textContent||"";values[idx-1]=c.getAttribute("t")==="s"?shared[Number(v)]||"":c.getAttribute("t")==="inlineStr"?texts(c):v;}
     return values;});const part=tabular(matrix);rows.push(...part.rows);warnings.push(...part.warnings.map(w=>s+": "+w));}return {rows,warnings};
 }
+// Only reorder clearly separated, independently parseable question columns.
+function pdfColumns(items, view, rotation){
+  if(rotation!==0||!Array.isArray(view))return null;
+  const width=view[2]-view[0],mid=view[0]+width/2,gutter=width*.025;
+  if(!(width>200))return null;
+  const cols=[[],[]];
+  for(const it of items){
+    if(typeof it.str!=="string"||!it.str.trim())continue;
+    const [a,b,c,d,x,y]=it.transform||[];
+    if(a<=0||d<=0||Math.abs(b)>.05||Math.abs(c)>.05||![x,y,it.width].every(Number.isFinite)||it.width<=0)return null;
+    if(x+it.width<=mid-gutter)cols[0].push({x,y,text:it.str});
+    else if(x>=mid+gutter)cols[1].push({x,y,text:it.str});
+    else return null;
+  }
+  function lines(col){
+    const rows=[];
+    for(const it of col.sort((a,b)=>b.y-a.y||a.x-b.x)){
+      const row=rows.at(-1);
+      if(row&&Math.abs(row.y-it.y)<=2)row.items.push(it);
+      else rows.push({y:it.y,items:[it]});
+    }
+    return rows;
+  }
+  const [left,right]=cols.map(lines);
+  if(left.length<4||right.length<4)return null;
+  let overlap=0,j=0;
+  for(const row of left){
+    while(j<right.length&&right[j].y>row.y+4)j++;
+    if(j<right.length&&Math.abs(right[j].y-row.y)<=4){overlap++;j++;}
+  }
+  if(overlap<3)return null;
+  const texts=[left,right].map(rows=>rows.map(r=>r.items.sort((a,b)=>a.x-b.x).map(it=>it.text.trim()).join(" ")).join("\n"));
+  if(!texts.every(t=>{const p=parse(t);return p.rows.length>0&&!p.drafts.length&&!p.warnings.length;}))return null;
+  return texts.join("\n\n");
+}
 async function pdf(file){
   if(location.protocol==="file:")throw Error("PDF 需要完整网页包通过 HTTP/HTTPS 打开；单 HTML 可先粘贴 PDF 文字。");
   const base=new URL("vendor/pdf/",document.baseURI);
@@ -246,13 +281,16 @@ async function pdf(file){
   const task=lib.getDocument({data:new Uint8Array(await file.arrayBuffer()),isEvalSupported:false,cMapUrl:new URL("cmaps/",base).href,cMapPacked:true,standardFontDataUrl:new URL("standard_fonts/",base).href,wasmUrl:new URL("wasm/",base).href});
   try{
     const doc=await task.promise;if(doc.numPages>200)throw Error("请将 PDF 拆分为不超过200页的文件");
-    const pages=[],noText=[];for(let n=1;n<=doc.numPages;n++){const page=await doc.getPage(n),content=await page.getTextContent();let line="",lastY=null,lines=[];
+    const pages=[],noText=[],twoColumns=[];for(let n=1;n<=doc.numPages;n++){const page=await doc.getPage(n),content=await page.getTextContent();let line="",lastY=null,lines=[];
       for(const item of content.items){if(typeof item.str!=="string")continue;const y=item.transform?.[5];if(lastY!==null&&Number.isFinite(y)&&Math.abs(y-lastY)>4&&line.trim()){lines.push(line.trim());line=""}line+=item.str+(item.hasEOL?"":" ");lastY=y??lastY;if(item.hasEOL){lines.push(line.trim());line="";lastY=null}}
-      if(line.trim())lines.push(line.trim());const pageText=lines.join("\n").trim();if(!pageText)noText.push(n);pages.push(pageText);page.cleanup();
+      if(line.trim())lines.push(line.trim());const ownText=lines.join("\n").trim(), columns=pdfColumns(content.items,page.view,page.rotate);
+      const pageText=columns||ownText;if(columns&&columns.replace(/\s+/g," ")!==ownText.replace(/\s+/g," "))twoColumns.push(n);if(!pageText)noText.push(n);pages.push(pageText);page.cleanup();
     }
     const text=pages.join("\n\n");if(!text.trim())throw Error("PDF 共 "+doc.numPages+" 页，均无可读取文字；若是扫描件，请将页面另存为图片再 OCR。");
     const warning=noText.length?"PDF 第 "+noText.slice(0,20).join("、")+" 页没有可读取的文字"+(noText.length>20?"（共 "+noText.length+" 页）":"")+"，本次跳过。若是扫描页，请另存为图片后使用 OCR。":"";
-    return {text,warnings:warning?[warning]:[]};
+    const warnings=warning?[warning]:[];
+    if(twoColumns.length)warnings.push("PDF 第 "+twoColumns.slice(0,20).join("、")+" 页按左栏后右栏读取"+(twoColumns.length>20?"（共 "+twoColumns.length+" 页）":"")+"，请校对题目顺序与答案。");
+    return {text,warnings};
   }finally{await task.destroy()}
 }
 async function ocr(file){

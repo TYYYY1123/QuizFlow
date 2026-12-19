@@ -113,6 +113,17 @@ const fs=require("node:fs");
    ["Which value is even?",{A:"3",B:"5",C:"7",D:"8"},"D","imported"]);
  await page.locator('[data-action="home"]').click();
 
+ // Clearly separated Chinese question columns must not interleave.
+ await page.locator("#file").setInputFiles("web/fixtures/double-column-zh.pdf");
+ await page.getByRole("heading",{name:"资料导入与校对"}).waitFor();
+ const columns=JSON.parse(await page.locator("#reviewjson").inputValue());
+ assert.deepEqual(columns.map(q=>[q.stem,q.options,q.answer,q.source]),[
+  ["左栏第一题",{A:"甲",B:"乙"},"B","imported"],
+  ["右栏第二题",{A:"丙",B:"丁"},"A","imported"]
+ ]);
+ assert.equal(await page.getByText(/第 1 页按左栏后右栏读取/).isVisible(),true);
+ await page.locator('[data-action="home"]').click();
+
  // Mixed PDFs must not silently discard raster pages.
  await page.locator("#file").setInputFiles("web/fixtures/mixed.pdf");
  await page.getByRole("heading",{name:"资料导入与校对"}).waitFor();
