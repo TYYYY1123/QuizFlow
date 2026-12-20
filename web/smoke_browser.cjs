@@ -136,6 +136,27 @@ const fs=require("node:fs");
  await page.locator("#file").setInputFiles("web/fixtures/scan-only.pdf");
  await page.waitForFunction(()=>/均无可读取文字/.test(document.querySelector("#toast")?.textContent||""));
  assert.equal(await page.locator("#reviewjson").count(),0);
+ // Import, review, save, and grade teacher-format explanations separately.
+ const teacherText=["1. 判断题 · 难度：入门 · 1 分","从 0 加 1 得到 1。","答案：正确","","详细解析：","第一次递增得到 1。","","2. 判断题 · 难度：入门 · 1 分","从 4 减 1 得到 4。","答案：错误","详细解析：","递减后是 3。"].join("\n");
+ await page.locator("#file").setInputFiles({name:"资料解析回归.txt",mimeType:"text/plain",buffer:Buffer.from(teacherText)});
+ await page.getByRole("heading",{name:"资料导入与校对"}).waitFor();
+ const teacherRows=JSON.parse(await page.locator("#reviewjson").inputValue());
+ assert.deepEqual(teacherRows.map(q=>[q.kind,q.answer,q.explanation]),[
+   ["判断题","正确","第一次递增得到 1。"],["判断题","错误","递减后是 3。"]
+ ]);
+ await page.getByText("查看资料解析",{exact:true}).first().click();
+ assert.equal(await page.getByText("第一次递增得到 1。",{exact:true}).isVisible(),true);
+ await page.locator('[data-action="confirm-import"]').click();
+ await page.getByRole("button",{name:/开始练习 · /}).click();
+ await page.locator('input[value="A"]').check();
+ await page.locator('[data-action="submit"]').click();
+ assert.match(await page.locator(".feedback").innerText(),/答对啦！：A[\s\S]*资料解析：第一次递增得到 1。/);
+ await page.locator('[data-action="next"]').click();
+ await page.locator('input[value="A"]').check();
+ await page.locator('[data-action="submit"]').click();
+ assert.match(await page.locator(".feedback.wrong").innerText(),/再巩固一下：B[\s\S]*资料解析：递减后是 3。/);
+ await page.locator('[data-action="next"]').click();
+ await page.getByRole("heading",{name:"本轮学习完成！"}).waitFor();
  await page.screenshot({path:"dist/303-mobile-preview.png",fullPage:true});
  await page.setViewportSize({width:1200,height:850});
  await page.screenshot({path:"dist/303-desktop-preview.png",fullPage:true});

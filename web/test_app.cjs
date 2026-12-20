@@ -164,3 +164,40 @@ console.log("303 final answer key regression tests passed");
  require('node:assert/strict').deepEqual(gardenProgress(state,null),{tagged:0,mastered:0});
  console.log('303 flower unlock progress tests passed');
 }
+
+{
+ const assert=require('node:assert/strict');
+ const Imp=require('./importer.js'),{normalize,objective}=require('./app.js');
+ const raw=`1. 判断题 · 难度：入门 · 1 分
+
+计数器从零开始时，第一次加一的结果是 1。
+
+答案：正确
+
+
+详细解析：
+
+从 0 加 1 得到 1。
+
+2. 判断题 · 难度：入门 · 1 分
+
+把 4 减去 1 会得到 4。
+答案：错误
+详细解析：
+4 减去 1 等于 3。`;
+ const out=Imp.parse(raw);
+ assert.deepEqual(out.warnings,[]);
+ assert.deepEqual(out.drafts,[]);
+ assert.deepEqual(out.rows.map(q=>[q.stem,q.kind,q.answer,q.explanation,q.source]),[
+   ['计数器从零开始时，第一次加一的结果是 1。','判断题','正确','从 0 加 1 得到 1。','imported'],
+   ['把 4 减去 1 会得到 4。','判断题','错误','4 减去 1 等于 3。','imported']
+ ]);
+ const clean=out.rows.map(normalize);
+ assert.deepEqual(clean.map(q=>q.answer),['A','B']);
+ assert.equal(objective(clean[0],'A'),true);
+ assert.equal(objective(clean[1],'A'),false);
+ assert.equal(objective(clean[1],'B'),true);
+ assert.equal(Imp.parse("1. 判断题 · 难度：入门 · 1 分\n答案：正确\n详细解析：示例").rows.length,0);
+ assert.equal(Imp.parse("给出做法。\n答案：\n先检查记录。\n再说明原因。\n\n另一道题。\n答案：示例").rows.length,2);
+ console.log("303 original detailed explanations and clean grading passed");
+}

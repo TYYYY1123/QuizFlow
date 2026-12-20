@@ -46,26 +46,40 @@ function parse(text){
   const {body,key,error}=finalKey(lines);
   const pending=[],rows=[],drafts=[],warnings=error?[error]:[];let current=null,section="",field="stem";
   const flush=()=>{if(current)pending.push(current);current=null;};
-  for(const raw of body){
-    let line=raw.trim();if(!line){if(current?.answer)flush();continue}
+  const explanationLabel=/^(详细解析|答案解析|解析)\s*[:：]/;
+  for(let i=0;i<body.length;i++){
+    let line=body[i].trim();
+    if(!line){
+      if(current?.answer){
+        while(i+1<body.length&&!body[i+1].trim())i++;
+        // A labelled explanation can follow a blank line or a PDF page break.
+        if(!explanationLabel.test(body[i+1]?.trim()||"")&&!(field==="explanation"&&!current.explanation))flush();
+      }
+      continue;
+    }
     const heading=line.replace(/^[一二三四五六七八九十\d]+[、.．]\s*/,"").replace(/[：:]$/,"");
     if(kinds.includes(heading)||Object.hasOwn(aliases,heading)){flush();section=aliases[heading]||heading;continue}
     const num=line.match(/^(?:第\s*(\d+)\s*题[：:.、]?|(\d+)[.．、)）])\s*(.+)$/);
     if(num){flush();line=num[3]}
-    if(!current){current={stem:line,options:{},answer:"",kind:section,topic:"未分类",explanation:"",source:"imported",number:num?String(Number(num[1]||num[2])):null};field="stem";continue}
-    const label=line.match(/^(参考答案|正确答案|答案|解析|知识点|题型)\s*[:：]\s*(.*)$/);
+    if(!current){
+      const meta=num&&line.match(/^([^·|｜]+?)\s*[·|｜]\s*难度\s*[:：].+$/);
+      const given=meta&&(Object.hasOwn(aliases,meta[1])?aliases[meta[1]]:meta[1]);
+      const kind=kinds.includes(given)?given:"";
+      current={stem:kind?"":line,options:{},answer:"",kind:kind||section,topic:"未分类",explanation:"",source:"imported",number:num?String(Number(num[1]||num[2])):null};field="stem";continue}
+    const label=line.match(/^(参考答案|正确答案|答案|详细解析|答案解析|解析|知识点|题型)\s*[:：]\s*(.*)$/);
     const opt=line.match(/^([A-Ha-h])[.．、:：)）]\s*(.+)$/);
-    if(label){field=({"参考答案":"answer","正确答案":"answer","答案":"answer","解析":"explanation","知识点":"topic","题型":"kind"})[label[1]];current[field]=label[2];if(field==="kind")current.kind=aliases[current.kind]||current.kind;}
+    if(label){field=({"参考答案":"answer","正确答案":"answer","答案":"answer","详细解析":"explanation","答案解析":"explanation","解析":"explanation","知识点":"topic","题型":"kind"})[label[1]];current[field]=label[2];if(field==="kind")current.kind=aliases[current.kind]||current.kind;}
     else if(opt&&!current.answer){current.options[opt[1].toUpperCase()]=opt[2];field="option:"+opt[1].toUpperCase()}
     else if(!current.answer&&Object.keys(current.options).length&&/^[A-H](?:[\s,，、]*[A-H])*$/.test(line)){current.answer=line;field="answer"}
     else if(field.startsWith("option:"))current.options[field.slice(-1)]+="\n"+line;
-    else if(["stem","answer","explanation"].includes(field))current[field]+="\n"+line;
+    else if(["stem","answer","explanation"].includes(field))current[field]+=(current[field]?"\n":"")+line;
     else warnings.push("未识别："+line.slice(0,80));
   }
   flush();
   const counts=new Map(),seen=new Set();
   for(const q of pending)if(q.number)counts.set(q.number,(counts.get(q.number)||0)+1);
   for(const {number,...q} of pending){
+    if(!q.stem.trim()){warnings.push("题号 "+(number||"未标")+" 缺少题干，请核对原文。");continue;}
     if(key.has(number)){
       seen.add(number);
       if(counts.get(number)!==1){if(!q.answer.trim())warnings.push("题号 "+number+" 在正文重复，未使用文末答案。");}
