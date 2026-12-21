@@ -307,13 +307,20 @@ async function pdf(file){
     return {text,warnings};
   }finally{await task.destroy()}
 }
+function ocrResult(text){
+  if(!text.trim())throw Error("未识别到文字，请换更清晰的图片");
+  // Restore only spaces OCR inserted between Han characters; keep line breaks,
+  // option labels, English word boundaries and the recognized answer unchanged.
+  return {text:text.replace(/(?<=\p{Script=Han})[ \t]+(?=\p{Script=Han})/gu,""),
+    warnings:["这是图片 OCR 的识别稿。请对照原图核对题干、选项和答案；没有识别到答案的题请手动补充。"]};
+}
 async function ocr(file){
   if(location.protocol==="file:")throw Error("图片 OCR 需要完整网页包通过 HTTP/HTTPS 打开。");
   if(!confirm("图片将在本机浏览器识别；首次需联网下载中英文字识别模型，不会把图片上传。识别结果必须人工核对。继续？"))throw Error("已取消图片识别");
   if(!globalThis.Tesseract){await new Promise((resolve,reject)=>{const s=document.createElement("script");s.src=new URL("vendor/ocr/tesseract.min.js",document.baseURI).href;s.onload=resolve;s.onerror=()=>reject(Error("OCR 组件未加载，请使用完整网页包"));document.head.append(s)})}
   const base=new URL("vendor/ocr/",document.baseURI);
   const worker=await Tesseract.createWorker(["chi_sim","eng"],1,{workerPath:new URL("worker.min.js",base).href,corePath:new URL("core/",base).href});
-  try{const result=await worker.recognize(file);if(!result.data.text.trim())throw Error("未识别到文字，请换更清晰的图片");return {text:result.data.text}}finally{await worker.terminate()}
+  try{const result=await worker.recognize(file);return ocrResult(result.data.text)}finally{await worker.terminate()}
 }
 async function read(file){
  if(file.size>20_000_000)throw Error("单份资料最大20MB");
@@ -326,6 +333,6 @@ async function read(file){
  if(ext==="txt"||ext==="md")return {text:await file.text()};
  throw Error("当前离线版不支持此格式。PDF 或图片请先复制/识别为文字，再粘贴导入。");
 }
-return {parse,definitions,csv,tabular,read};
+return {parse,definitions,csv,tabular,read,ocrResult};
 })();
 if(typeof module!=="undefined")module.exports=Import303;

@@ -201,3 +201,19 @@ console.log("303 final answer key regression tests passed");
  assert.equal(Imp.parse("给出做法。\n答案：\n先检查记录。\n再说明原因。\n\n另一道题。\n答案：示例").rows.length,2);
  console.log("303 original detailed explanations and clean grading passed");
 }
+
+{
+ const Imp=require("./importer.js");
+ const recognized=Imp.ocrResult("1. 我 国 的 首 都 是 哪 里？\nA. 南 京\nB. 北 京\n答案 : B\n\n2. 一 周 共 有 几 天？\nA. 六 天\nB. 七 天");
+ assert.match(recognized.warnings.join(" "),/OCR.*对照原图.*答案/);
+ const parsed=Imp.parse(recognized.text);
+ assert.deepEqual(parsed.rows.map(q=>[q.stem,q.options,q.answer]),[
+   ["我国的首都是哪里？",{A:"南京",B:"北京"},"B"]
+ ]);
+ assert.deepEqual(parsed.drafts.map(q=>[q.stem,q.options,q.answer]),[
+   ["一周共有几天？",{A:"六天",B:"七天"},""]
+ ]);
+ assert.equal(Imp.ocrResult("A. TCP connection 2 4\n答\n案").text,"A. TCP connection 2 4\n答\n案");
+ assert.throws(()=>Imp.ocrResult(" \n "),/未识别到文字/);
+ console.log("303 OCR review and missing-answer regressions passed");
+}
