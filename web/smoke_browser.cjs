@@ -161,6 +161,48 @@ const fs=require("node:fs");
  await page.setViewportSize({width:1200,height:850});
  await page.screenshot({path:"dist/303-desktop-preview.png",fullPage:true});
  assert.deepEqual(errors,[]);
+
+ // A cold-cache context must read a real raster image, not pre-recognized text.
+ const scan=await browser.newPage({viewport:{width:390,height:844}});
+ const scanErrors=[],requests=[],failedRequests=[];
+ scan.on("dialog",d=>d.accept());
+ scan.on("pageerror",e=>scanErrors.push(String(e)));
+ scan.context().on("request",r=>{if(/^https?:/.test(r.url()))requests.push({url:r.url(),method:r.method(),body:!!r.postDataBuffer()})});
+ scan.context().on("requestfailed",r=>failedRequests.push(r.url()+" "+r.failure()?.errorText));
+ try{
+  await scan.goto("http://127.0.0.1:8765/");
+  await scan.locator("#file").setInputFiles("web/fixtures/synthetic-ocr.png");
+  // First-time model download may take a while. Fail explicitly, rather than saving an empty bank.
+  await scan.waitForFunction(()=>document.querySelector("#reviewjson")||/导入失败/.test(document.querySelector("#toast")?.textContent||""),null,{timeout:120000});
+  assert.equal(await scan.locator("#reviewjson").count(),1,await scan.locator("#toast").textContent());
+  assert.equal(await scan.getByText(/这是图片 OCR 的识别稿/).isVisible(),true);
+  const compact=s=>s.replace(/[\s?？]/g,"");
+  const reviewed=JSON.parse(await scan.locator("#reviewjson").inputValue());
+  assert.deepEqual(reviewed.map(q=>[compact(q.stem),q.options,q.answer,q.source]),[
+    ["我国的首都是哪里",{A:"南京",B:"北京"},"B","imported"]
+  ]);
+  assert.equal(await scan.getByText("待补答案 · 1 道",{exact:true}).isVisible(),true);
+  assert.match(await scan.locator("main").innerText(),/一周共有几天/);
+  await scan.locator('[data-action="parse-text"]').click();
+  assert.equal(await scan.getByText(/这是图片 OCR 的识别稿/).isVisible(),true);
+  assert.equal(await scan.getByText("待补答案 · 1 道",{exact:true}).isVisible(),true);
+  await scan.locator("#bankname").fill("合成扫描校对");
+  await scan.locator('[data-action="confirm-import"]').click();
+  await scan.getByRole("heading",{name:"合成扫描校对",exact:true,level:2}).waitFor();
+  await scan.reload();
+  const saved=await scan.evaluate(()=>JSON.parse(localStorage.getItem("quizflow.web.v1")));
+  assert.equal(saved.banks.length,1);
+  assert.deepEqual(saved.banks[0].questions.map(q=>[compact(q.stem),q.answer]),[["我国的首都是哪里","B"]]);
+  // Blank page must never become a question or a second bank.
+  await scan.locator("#file").setInputFiles("web/fixtures/blank-ocr.png");
+  await scan.waitForFunction(()=>/未识别到文字/.test(document.querySelector("#toast")?.textContent||""),null,{timeout:120000});
+  assert.equal(await scan.locator("#reviewjson").count(),0);
+  assert.equal(await scan.evaluate(()=>JSON.parse(localStorage.getItem("quizflow.web.v1")).banks.length),1);
+  assert.deepEqual(requests.filter(r=>r.body||!["GET","HEAD","OPTIONS"].includes(r.method)),[]);
+  assert.deepEqual(scanErrors,[]);
+  console.log("Cold-cache Chinese OCR, original answer, pending draft, blank page and observed read-only network passed");
+ }catch(e){console.log("OCR requests",JSON.stringify(requests));console.log("OCR failed requests",failedRequests);console.log("OCR browser errors",scanErrors);throw e}
+ finally{await scan.close()}
  console.log("Real Chromium interaction and document import passed");
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exit(1)});
