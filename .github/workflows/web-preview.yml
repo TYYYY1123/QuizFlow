@@ -1,37 +1,69 @@
-name: QuizFlow web preview
+name: 303 Study Garden web verification
 on:
   push:
-    branches: [main, 'feature/quizflow-desktop']
+    branches: ['feature/303-study-garden']
     paths:
       - 'web/**'
       - '.github/workflows/web-preview.yml'
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: 303-preview-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
-  bundle:
-    runs-on: ubuntu-latest
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
-      - run: node --check web/app.js && node web/test_app.cjs
-      - name: Bundle single HTML
+          node-version: '24'
+      - name: Core tests
+        run: node --check web/importer.js && node --check web/app.js && node web/test_app.cjs
+      - name: Install pinned local readers and browser test dependency
+        run: npm install --ignore-scripts --no-save --package-lock=false pdfjs-dist@6.5.438 tesseract.js@7.0.0 playwright@1.56.1
+      - name: Stage files
+        run: python web/build.py && python web/make_fixtures.py
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Run real browser tests
         run: |
-          mkdir -p dist
-          python - <<'PY'
-          from pathlib import Path
-          p=Path("web")
-          html=(p/"index.html").read_text(encoding="utf-8")
-          html=html.replace('<link rel="stylesheet" href="style.css">','<style>\n'+(p/"style.css").read_text(encoding="utf-8")+'\n</style>')
-          html=html.replace('<script defer src="app.js"></script>','')
-          html=html.replace('</body>','<script>\n'+(p/"app.js").read_text(encoding="utf-8")+'\n</script>\n</body>')
-          Path("dist/QuizFlow-Garden.html").write_text(html,encoding="utf-8")
-          PY
-      - uses: actions/upload-artifact@v4
+          python -m http.server 8765 --bind 127.0.0.1 --directory dist > /tmp/303-http.log 2>&1 &
+          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:8765/ >/dev/null && break || sleep 1; done
+          node web/smoke_browser.cjs
+      - name: Save offline single HTML
+        uses: actions/upload-artifact@v4
         with:
-          name: QuizFlow-Garden-Web
-          path: dist/QuizFlow-Garden.html
+          name: 303-Study-Garden-offline
+          path: dist/303-Study-Garden.html
           retention-days: 30
           if-no-files-found: error
+      - name: Save full web package and previews
+        uses: actions/upload-artifact@v4
+        with:
+          name: 303-Study-Garden-full-web
+          path: dist/
+          retention-days: 30
+          if-no-files-found: error
+      - name: Stage static site for Pages
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: dist
+  deploy:
+    needs: verify
+    if: github.ref == 'refs/heads/feature/303-study-garden'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/configure-pages@v5
+      - uses: actions/deploy-pages@v4
+        id: deployment

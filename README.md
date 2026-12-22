@@ -1,3 +1,77 @@
+# 颜颜的期末复习花园 · 303 Study Garden
+
+本分支从原 QuizFlow 的桌面与浏览器版本演进，保留原始 C、Python 和 SQLite 代码。**期末复习优先使用网页版**。
+
+## 立即使用
+
+- 在 [Actions](https://github.com/TYYYY1123/QuizFlow/actions) 选择 **303 Study Garden web verification** 的成功验证任务。
+- Artifacts → **303-Study-Garden-offline**：下载 ZIP，解压并打开 `303-Study-Garden.html`。不需要安装 Python，不需要账号或 AI 密钥；TXT、JSON、CSV、现代 Office 文件的浏览器原生解析可离线使用（需支持 DecompressionStream 的现代浏览器）。
+- Artifacts → **303-Study-Garden-full-web**：完整网页包，包含 PDF/OCR 组件。解压后通过静态 HTTP 服务打开 `index.html`（例如已有 Python 时在目录运行 `python -m http.server 8000`，打开 http://localhost:8000）。本地单 HTML 无法直接启动 PDF/OCR worker，完整网页或在线版可用；图片 OCR 首次需联网获取语言模型。
+- 如需公开的固定网址，仓库管理员在 Settings → Pages → Build and deployment → Source 选择 GitHub Actions，然后重跑本分支的部署任务。是否发布成功以实际运行记录为准。此仓库公开，**不要把个人题库、真实复习资料或密钥上传到 GitHub**。静态页面不向服务器提交学习记录。
+- 网页学习数据与旧桌面版独立，网页使用同一个 localStorage 键迁移旧网页版记录；不同浏览器、文件路径和网址之间可能无法共享记录，请先导出 JSON 备份再迁移。不要清理站点数据。
+
+## 使用顺序
+
+1. 学习首页 → 导入资料，或科目题库 → 粘贴资料/手动录题。
+2. 选择科目、题库，检查题型、答案与未识别内容，确认后保存。支持 JSON 题库、带列名的 CSV/XLSX、文字 DOCX/PPTX/TXT/MD、文字 PDF 及图片 OCR（完整网页）。
+3. 按科目切换题库；顺序、随机、错题、专项题型、收藏、薄弱知识点或到期复习。
+4. 模拟考试可配置各题型数量、每题分值、目标总分、时长和随机抽题；占比由题量×分值计算。判断/选择自动评分，填空按精确答案匹配（可用 || 分隔同义答案），计算/编程等主观题自评，不执行学生代码。
+5. 复习计划可设置考试日期、查看题库知识点错误率与建议题量、抽取记忆卡片。间隔规则为 1/3/7/14/30/60 天，错误清零，不是经过校准的 FSRS。
+6. 蓝蓝 AI 助手：优先使用本地资料；可复制提示词到已有 ChatGPT，也可自行配置本地 Ollama（需关闭云功能并允许浏览器访问本机服务；不同浏览器或站点可能阻止请求）。不储存 API Key，不自动购买 API。实际推理尚需真实模型验证。
+7. 学习花园：每科独立；完成练习后每日每道正确题首次获得 1 金币、1 露水及 10 XP。连续正确触发庆祝；连对三次的已标注知识点作为解锁花种的近似指标，不代表真实掌握。答错不扣资源。深色模式和浏览器减少动画设置可用。
+8. 科目题库 → 导出全部备份 / 恢复备份。恢复将替换当前数据，须确认；删除会移除关联学习记录，先备份。
+
+## 题库格式与来源
+
+文本示例（题型标题可省略，但需明确答案）：
+
+```text
+单选题
+1. SQLite 是什么？
+A. 数据库
+B. 操作系统
+答案：A
+知识点：数据库
+解析：SQLite 是关系型数据库。
+
+填空题
+2. C 程序入口函数是____。
+答案：main||main()
+```
+
+CSV/XLSX 列名：题目、A、B、C、D、答案、题型、知识点、解析。结构化 JSON 可为题目数组或 {name,questions}，字段为 stem、kind、options、answer、topic、explanation、source、sourceName、evidence、keywords。source 使用 imported（资料原题）、derived（从明确术语定义派生）、ai（AI生成、非老师标准答案）、manual（手动题）或 sample（示例）。所有导入需用户校对；无明确答案的题目暂不自动入库，不编造老师答案。复杂表格、混排图文、Word 旧 .doc/PPT 旧 .ppt/Excel 旧 .xls、分小节重复编号的答案表、主观题文末答案以及扫描 PDF 自动 OCR 尚未完整支持；图片 OCR 和 PDF 结果须核对，尤其中文公式与双栏文本。
+
+文末客观题答案示例：在题目之后另起一行写「参考答案」，再写 `1.A  2.B  3.√`（也可逐行列出；多选写 `AC`）。仅匹配唯一且有编号的题，冲突时保留题后原答案并提示校对；缺少明确答案的题不会自动保存。
+
+开发交接与下一步见 [303 进度记录](web/PROGRESS.md)。
+
+## 开源项目评估（2026-12-16）
+
+- [QuizForge](https://github.com/kkkkikun/QuizForge)：MIT，Python，仓库非归档，2026-12-16 最近推送。其“规则优先、题库 JSON、独立 HTML”路线适合期末快刷；其模型补答案策略不直接采用，303 缺失答案必须人工核对。
+- [QuizBox](https://github.com/Skit1z/QuizBox)：Vue 3/TypeScript/Vite、Dexie/IndexedDB，2026-07-15 最近推送，非归档。README 标称 MIT，但 GitHub API 未返回许可证且 LICENSE 路径未找到，因此不复制其实现；参考其本地优先、校对、移动端与错题流程。
+- [OpenTutor](https://github.com/zijinz456/OpenTutor)：MIT，Python/FastAPI、Next.js，2026-12-15 最近推送。其引用资料的 AI 学习、卡片和适应性思路适合后续，完整 Docker/后端部署不符合当前零安装优先。
+- [Anki MCP](https://github.com/ankimcp/anki-mcp-server)：MIT，TypeScript，2026-11-29 最近推送。需要 Anki/AnkiConnect 或配套插件，不适合浏览器独立运行；参考间隔复习思路，不引入其服务或复制代码。
+- 直接集成的第三方库：Mozilla [PDF.js](https://github.com/mozilla/pdf.js)（Apache-2.0，pdfjs-dist 6.5.438）及 [Tesseract.js](https://github.com/naptha/tesseract.js)（Apache-2.0，7.0.0），均仅在完整浏览器包中使用，本地解析不上传文档。依赖由 CI 构建复制，许可证随完整包分发；基础刷题无需加载这些组件。
+
+## 验证与限制
+
+```sh
+node --check web/app.js
+node --check web/importer.js
+node web/test_app.cjs
+npm install --ignore-scripts --no-save --package-lock=false pdfjs-dist@6.5.438 tesseract.js@7.0.0 playwright@1.56.1
+python web/build.py
+python web/make_fixtures.py
+npx playwright install chromium
+# 在一个终端运行 python -m http.server 8765 --bind 127.0.0.1 --directory dist
+# 另一个终端运行 node web/smoke_browser.cjs
+```
+
+CI 执行核心测试与真实 Chromium 页面交互，PDF/Office 测试使用生成的最小夹具；真实课程资料、不同移动设备、OCR 模型和真实 AI 推理效果需另行验收。当前无云同步、跨浏览器自动迁移、复杂自然语言组卷与完整 AI 学习画像。未引入付费服务。
+
+---
+
+## 原 QuizFlow 桌面版文档（保留）
 # QuizFlow · 学习辅助系统
 
 原始版本：C 语言命令行刷题 + Python 多文件导入器，保留在原路径。
